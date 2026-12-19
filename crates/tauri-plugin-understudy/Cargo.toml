@@ -4,7 +4,14 @@ version = "0.1.0"
 description = "Understudy: drive a Tauri app from code — an authenticated loopback endpoint for end-to-end tests and agents, with isolated launches that never take focus. Debug builds only."
 edition = "2021"
 rust-version = "1.90"
-publish = false
+license = "MIT"
+authors = ["ahpxex"]
+repository = "https://github.com/ahpxex/understudy"
+homepage = "https://github.com/ahpxex/understudy#readme"
+documentation = "https://docs.rs/tauri-plugin-understudy"
+readme = "README.md"
+keywords = ["tauri", "tauri-plugin", "e2e", "testing", "automation"]
+categories = ["development-tools::testing", "gui"]
 
 [dependencies]
 tauri = "2"

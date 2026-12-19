@@ -17,10 +17,26 @@ retrying assertions, and a CLI that agents and developers use against a running 
 
 It has two halves:
 
-| Part | Where | Role |
-| --- | --- | --- |
-| `tauri-plugin-understudy` | `crates/tauri-plugin-understudy` | Rust plugin: authenticated loopback endpoint, isolated launches, background rendering, webview captures |
-| `understudy` | `packages/understudy` | TypeScript: connections, locators, assertions, isolated launches, test runner and CLI |
+| Part | Package | Source | Role |
+| --- | --- | --- | --- |
+| Plugin | [`tauri-plugin-understudy`](https://crates.io/crates/tauri-plugin-understudy) (crates.io) | `crates/tauri-plugin-understudy` | Rust: authenticated loopback endpoint, isolated launches, background rendering, webview captures |
+| Driver | [`@ahpxex/understudy`](https://www.npmjs.com/package/@ahpxex/understudy) (npm) | `packages/understudy` | TypeScript: connections, locators, assertions, isolated launches, test runner and CLI |
+
+## Install
+
+```sh
+cargo add tauri-plugin-understudy --optional   # in the app's src-tauri
+bun add -d @ahpxex/understudy @types/bun       # where the tests live
+```
+
+The plugin needs Tauri 2. The driver runs on [Bun](https://bun.sh) 1.4 or newer:
+tests are `bun test` files, and it bundles its page runtime with `Bun.build`. Its
+command is `understudy` (`bunx understudy …`).
+
+The plugin and the driver speak a versioned protocol. Each session the plugin
+publishes carries its protocol and crate version, and a driver that does not speak
+that protocol says which releases it found instead of failing later. Use releases of
+both with the same minor version.
 
 ## Add it to an app
 
@@ -32,7 +48,7 @@ release build. Put it behind a cargo feature that only debug and test builds ena
 understudy = ["dep:tauri-plugin-understudy"]
 
 [dependencies]
-tauri-plugin-understudy = { path = "…/crates/tauri-plugin-understudy", optional = true }
+tauri-plugin-understudy = { version = "0.1", optional = true }
 ```
 
 ```rust
@@ -77,7 +93,7 @@ target table); `present` does not exist there, as the one window fills the scree
 Then describe the app in an `understudy.config.ts` beside it:
 
 ```ts
-import { defineConfig, launch } from "understudy";
+import { defineConfig, launch } from "@ahpxex/understudy";
 
 export default defineConfig({
   devIdentifier: "com.example.app.dev", // what the CLI drives by default
@@ -97,7 +113,7 @@ export default defineConfig({
 
 ```ts
 import { afterAll, beforeAll, test } from "bun:test";
-import { expect, launch, type LaunchedApp } from "understudy";
+import { expect, launch, type LaunchedApp } from "@ahpxex/understudy";
 
 let app: LaunchedApp;
 beforeAll(async () => {
@@ -255,3 +271,7 @@ app stores anything.
 - Phones: the iOS simulator and the Android emulator (exercised on Apple silicon with
   an arm64 image), not physical devices. Synthetic input is DOM events there too:
   touch gestures such as swipes are not synthesized.
+
+## License
+
+[MIT](LICENSE)
