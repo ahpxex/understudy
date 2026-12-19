@@ -1,5 +1,11 @@
 import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { PROTOCOL_VERSION, parseSession } from "./session";
+
+const driver = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as {
+  name: string;
+  version: string;
+};
 
 const session = {
   version: PROTOCOL_VERSION,
@@ -18,7 +24,7 @@ test("a session in this driver's protocol parses", () => {
 test("a session in another protocol names the plugin and the driver with their versions", () => {
   const other = JSON.stringify({ ...session, version: PROTOCOL_VERSION + 1, plugin: "0.9.0" });
   expect(() => parseSession(other, "session.json")).toThrow(
-    `session.json was written by tauri-plugin-understudy 0.9.0, which speaks Understudy protocol ${PROTOCOL_VERSION + 1}; @ahpx/understudy 0.1.0 speaks protocol ${PROTOCOL_VERSION}.`,
+    `session.json was written by tauri-plugin-understudy 0.9.0, which speaks Understudy protocol ${PROTOCOL_VERSION + 1}; ${driver.name} ${driver.version} speaks protocol ${PROTOCOL_VERSION}.`,
   );
 });
 
