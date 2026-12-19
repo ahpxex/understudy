@@ -1,0 +1,99 @@
+name: release
+
+# Push a tag `v<version>` on a commit whose plugin and driver both carry that
+# version. Both registries trust this workflow (trusted publishing): each job
+# exchanges the run's OIDC identity for a short-lived token, so no publishing
+# secret is stored. A version already on a registry is skipped, so a release
+# whose other half failed can be re-run.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    name: tag matches both packages
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: check
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          crate=$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/tauri-plugin-understudy/Cargo.toml | head -1)
+          driver=$(jq -r .version packages/understudy/package.json)
+          if [ "$crate" != "$version" ] || [ "$driver" != "$version" ]; then
+            echo "Tag $GITHUB_REF_NAME, plugin $crate, driver $driver: all three must match" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  crate:
+    name: tauri-plugin-understudy on crates.io
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: published
+        run: |
+          status=$(curl -s -o /dev/null -w '%{http_code}' -A 'understudy-release (github.com/ahpxex/understudy)' \
+            "https://crates.io/api/v1/crates/tauri-plugin-understudy/${{ needs.version.outputs.version }}")
+          echo "already=$([ "$status" = 200 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - name: Install Linux native dependencies
+        if: steps.published.outputs.already == 'false'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+      - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
+        if: steps.published.outputs.already == 'false'
+        with:
+          toolchain: stable
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+        if: steps.published.outputs.already == 'false'
+        id: auth
+      - if: steps.published.outputs.already == 'false'
+        run: cargo publish --locked -p tauri-plugin-understudy
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+
+  driver:
+    name: "@ahpx/understudy on npm"
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # No bun-version: setup-bun reads packageManager from package.json.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+          package-manager-cache: false
+      # Trusted publishing needs npm 11.5.1 or newer.
+      - run: npm install -g npm@11.21.3
+      - id: published
+        run: |
+          if npm view "@ahpx/understudy@${{ needs.version.outputs.version }}" version >/dev/null 2>&1; then
+            echo "already=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "already=false" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.published.outputs.already == 'false'
+        run: bun install --frozen-lockfile
+      - if: steps.published.outputs.already == 'false'
+        run: bun run typecheck && bun run test
+      # npm, not bun publish: the OIDC exchange is npm's. prepack builds the declarations.
+      - if: steps.published.outputs.already == 'false'
+        working-directory: packages/understudy
+        run: npm publish --access public
