@@ -1,0 +1,3 @@
+[workspace]
+members = ["crates/tauri-plugin-understudy"]
+resolver = "2"
