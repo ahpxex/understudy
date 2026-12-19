@@ -20,13 +20,13 @@ It has two halves:
 | Part | Package | Source | Role |
 | --- | --- | --- | --- |
 | Plugin | [`tauri-plugin-understudy`](https://crates.io/crates/tauri-plugin-understudy) (crates.io) | `crates/tauri-plugin-understudy` | Rust: authenticated loopback endpoint, isolated launches, background rendering, webview captures |
-| Driver | [`@ahpxex/understudy`](https://www.npmjs.com/package/@ahpxex/understudy) (npm) | `packages/understudy` | TypeScript: connections, locators, assertions, isolated launches, test runner and CLI |
+| Driver | [`@ahpx/understudy`](https://www.npmjs.com/package/@ahpx/understudy) (npm) | `packages/understudy` | TypeScript: connections, locators, assertions, isolated launches, test runner and CLI |
 
 ## Install
 
 ```sh
 cargo add tauri-plugin-understudy --optional   # in the app's src-tauri
-bun add -d @ahpxex/understudy @types/bun       # where the tests live
+bun add -d @ahpx/understudy @types/bun       # where the tests live
 ```
 
 The plugin needs Tauri 2. The driver runs on [Bun](https://bun.sh) 1.4 or newer:
@@ -93,7 +93,7 @@ target table); `present` does not exist there, as the one window fills the scree
 Then describe the app in an `understudy.config.ts` beside it:
 
 ```ts
-import { defineConfig, launch } from "@ahpxex/understudy";
+import { defineConfig, launch } from "@ahpx/understudy";
 
 export default defineConfig({
   devIdentifier: "com.example.app.dev", // what the CLI drives by default
@@ -113,7 +113,7 @@ export default defineConfig({
 
 ```ts
 import { afterAll, beforeAll, test } from "bun:test";
-import { expect, launch, type LaunchedApp } from "@ahpxex/understudy";
+import { expect, launch, type LaunchedApp } from "@ahpx/understudy";
 
 let app: LaunchedApp;
 beforeAll(async () => {

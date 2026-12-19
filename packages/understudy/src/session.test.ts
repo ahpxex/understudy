@@ -18,7 +18,7 @@ test("a session in this driver's protocol parses", () => {
 test("a session in another protocol names the plugin and the driver with their versions", () => {
   const other = JSON.stringify({ ...session, version: PROTOCOL_VERSION + 1, plugin: "0.9.0" });
   expect(() => parseSession(other, "session.json")).toThrow(
-    `session.json was written by tauri-plugin-understudy 0.9.0, which speaks Understudy protocol ${PROTOCOL_VERSION + 1}; @ahpxex/understudy 0.1.0 speaks protocol ${PROTOCOL_VERSION}.`,
+    `session.json was written by tauri-plugin-understudy 0.9.0, which speaks Understudy protocol ${PROTOCOL_VERSION + 1}; @ahpx/understudy 0.1.0 speaks protocol ${PROTOCOL_VERSION}.`,
   );
 });
 
