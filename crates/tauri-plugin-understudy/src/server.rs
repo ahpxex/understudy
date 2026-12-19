@@ -30,7 +30,11 @@ use tauri::{AppHandle, Manager, Runtime, WebviewWindow};
 use crate::eval::{self, EvalError};
 use crate::QuitHook;
 
+/// The session and endpoint protocol. A driver accepts only the versions it
+/// speaks; it changes when either stops being compatible.
 const SESSION_VERSION: u32 = 1;
+/// This crate's version, so a driver that cannot speak the protocol names it.
+const PLUGIN_VERSION: &str = env!("CARGO_PKG_VERSION");
 const MAX_BODY: usize = 8 * 1024 * 1024;
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_TIMEOUT: Duration = Duration::from_secs(10 * 60);
@@ -107,6 +111,7 @@ pub fn start<R: Runtime>(
     });
     let session = json!({
         "version": SESSION_VERSION,
+        "plugin": PLUGIN_VERSION,
         "pid": std::process::id(),
         "port": port,
         "token": token,
@@ -294,6 +299,7 @@ fn session<R: Runtime>(app: &AppHandle<R>) -> Value {
     let windows: Vec<String> = app.webview_windows().keys().cloned().collect();
     json!({
         "version": SESSION_VERSION,
+        "plugin": PLUGIN_VERSION,
         "pid": std::process::id(),
         "identifier": app.config().identifier,
         "isolated": crate::isolated(),

@@ -6,8 +6,13 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 
+/** The session and endpoint protocol this driver speaks (the plugin's `SESSION_VERSION`). */
+export const PROTOCOL_VERSION = 1;
+
 export interface SessionInfo {
   version: number;
+  /** The plugin's crate version; absent from sessions of plugins before 0.1.0 was published. */
+  plugin?: string;
   pid: number;
   port: number;
   token: string;
@@ -59,10 +64,27 @@ export function readSession(path: string): SessionInfo {
 /** Reads a published session's text; `source` names where it came from in errors. */
 export function parseSession(text: string, source: string): SessionInfo {
   const session = JSON.parse(text) as SessionInfo;
-  if (session.version !== 1 || typeof session.port !== "number" || typeof session.token !== "string") {
-    throw new Error(`Unsupported Understudy session in ${source}`);
+  if (session.version !== PROTOCOL_VERSION) {
+    const plugin = session.plugin ? `tauri-plugin-understudy ${session.plugin}` : "the app's tauri-plugin-understudy";
+    throw new Error(
+      `${source} was written by ${plugin}, which speaks Understudy protocol ${session.version}; ` +
+        `${driverName()} speaks protocol ${PROTOCOL_VERSION}. ` +
+        "Use releases of the plugin and the driver that speak the same protocol.",
+    );
+  }
+  if (typeof session.port !== "number" || typeof session.token !== "string") {
+    throw new Error(`Malformed Understudy session in ${source}`);
   }
   return session;
+}
+
+/** This driver's package and version, as its package.json (shipped with it) names them. */
+function driverName(): string {
+  const { name, version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as {
+    name: string;
+    version: string;
+  };
+  return `${name} ${version}`;
 }
 
 /** Whether the process that published the session still runs. */
