@@ -14,7 +14,7 @@ build. Put it behind a feature that only debug and test builds enable:
 understudy = ["dep:tauri-plugin-understudy"]
 
 [dependencies]
-tauri-plugin-understudy = { version = "0.1", optional = true }
+tauri-plugin-understudy = { version = "0.2", optional = true }
 ```
 
 ```rust
@@ -22,7 +22,9 @@ tauri-plugin-understudy = { version = "0.1", optional = true }
 let builder = builder.plugin(tauri_plugin_understudy::Builder::new().build());
 ```
 
-Isolated launches, window presentation, phones and the protocol are described in the
+In an isolated instance, `stand_ins(&app)` lets a test answer what the app would ask
+the operating system, such as a file dialog's choice. Isolated launches, window
+presentation, stand-ins, phones and the protocol are described in the
 [project README](https://github.com/ahpxex/understudy#readme).
 
 MIT licensed.

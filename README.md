@@ -48,7 +48,7 @@ release build. Put it behind a cargo feature that only debug and test builds ena
 understudy = ["dep:tauri-plugin-understudy"]
 
 [dependencies]
-tauri-plugin-understudy = { version = "0.1", optional = true }
+tauri-plugin-understudy = { version = "0.2", optional = true }
 ```
 
 ```rust
@@ -175,6 +175,62 @@ Selector strings: `role=button[name="Save"]`, `text=Save`, `text="Exact"`,
 `label=…`, `placeholder=…`, `title=…`, `alt=…`, `testid=…`, `ref=e12`, `css=…` or bare
 CSS; chain with ` >> `, pick with `nth=0`, enter an iframe with `frame`.
 
+## Native panels: stand-ins
+
+Synthetic events cannot reach a native open or save panel, and an isolated instance
+must never put one in front of the user. So in an isolated instance the test answers
+what the app would ask the operating system: the app asks Understudy's stand-ins at
+the line where it would present the panel, and everything above that line (the
+request, and the handling of the files it gets back) runs as it does for a user.
+In any other launch nothing changes: the app opens the panel.
+
+The app asks from Rust, or from the page:
+
+```rust
+// Where the app would show an open panel:
+#[cfg(feature = "understudy")]
+if let Some(stand_ins) = tauri_plugin_understudy::stand_ins(&app) {
+    let request = serde_json::json!({ "title": title, "multiple": true, "directory": false });
+    let paths: Option<Vec<PathBuf>> = stand_ins.answer("dialog.open", &request).await?;
+    return Ok(paths); // None: the user cancelled
+}
+```
+
+```ts
+// In the page, only an isolated instance has the global:
+const standIns = window.__understudyStandIns;
+const paths = standIns
+  ? await standIns.answer("dialog.open", { title, multiple: true })
+  : await open({ title, multiple: true }); // @tauri-apps/plugin-dialog
+```
+
+A test queues the answer before it acts, then checks what the app asked:
+
+```ts
+await app.standIns.queue("dialog.open", ["/path/to/fixture.epub"]); // null cancels
+await app.getByRole("button", { name: "Import" }).click();
+const { request } = await app.standIns.waitForRequest("dialog.open");
+expect(request.title).toBe("Import books");
+```
+
+A request takes the oldest answer queued for its kind; without one it waits for
+`app.standIns.respond(request, answer)` (after `waitForRequest`) for up to 30 seconds,
+then fails with `understudy/stand-in-unanswered`. `requests(kind?)` lists every
+request, and `reset()` forgets queued answers and recorded requests. Understudy
+names three kinds; an app may add its own, whose shapes it and its tests agree on:
+
+| Kind | Request | Answer |
+| --- | --- | --- |
+| `dialog.open` | `{ title?, directory?, multiple?, filters?: [{ name?, extensions }], defaultPath? }` | paths, or `null` |
+| `dialog.save` | `{ title?, defaultPath?, filters? }` | a path, or `null` |
+| `dialog.message` | `{ title?, message, kind?, buttons? }` | `true` when confirmed |
+
+The page's `answer` goes through the plugin's `stand_in` command; an isolated
+instance grants its windows that command at runtime (`understudy:allow-stand-in`),
+so the app's capability files need no change. From a shell: `understudy answer
+dialog.open '["/tmp/a.epub"]'`, `understudy stand-ins`, `understudy respond <id>
+<json>`.
+
 ## Phones: iOS simulator and Android emulator
 
 The same API drives a debug build in a simulator or an emulator; nothing appears on
@@ -249,6 +305,10 @@ header or a foreign `Host`.
 | `POST /v1/screenshot` | `{ window?, format?: "png" \| "jpeg" }` | image bytes (macOS) |
 | `POST /v1/window` | `{ window?, size?: { width, height } }` | window geometry |
 | `POST /v1/quit` | | 202, then the app's quit hook |
+| `GET /v1/stand-ins` | | `{ requests, queued }` (isolated instances) |
+| `POST /v1/stand-ins/queue` | `{ kind, answer }` | 204 |
+| `POST /v1/stand-ins/respond` | `{ id, answer }` | 204 |
+| `POST /v1/stand-ins/reset` | | 204 |
 
 Failures answer `{ error: { code: "understudy/…", message } }`.
 
@@ -262,8 +322,10 @@ app stores anything.
 ## Limits
 
 - Debug builds only.
-- Synthetic events do not trigger CSS `:hover`, native dialogs or the menu bar; check
-  those by hand or with OS-level tools. Tab and Shift+Tab move focus through the
+- Synthetic events do not trigger CSS `:hover`, native dialogs or the menu bar. Native
+  file panels and alerts are answered by [stand-ins](#native-panels-stand-ins) where the
+  app asks them; the panels themselves, and the menu bar, need a check by hand or with
+  OS-level tools. Tab and Shift+Tab move focus through the
   document's sequential focus order as the browser would, within one document: they
   do not step into or out of frames, and past the last stop focus wraps to the first.
 - Desktop screenshots are implemented for macOS. Isolated instances run on macOS and
