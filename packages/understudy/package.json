@@ -1,6 +1,6 @@
 {
   "name": "@ahpx/understudy",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Drive Tauri apps from code: Playwright-style locators and assertions, isolated launches that never take focus, and a CLI for agents.",
   "license": "MIT",
   "author": "ahpxex",
