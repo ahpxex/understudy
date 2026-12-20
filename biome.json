@@ -1,7 +1,9 @@
 {
   "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
   "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
-  "files": { "includes": ["**/*.ts", "**/*.js", "**/*.json", "!**/dist"] },
+  "files": {
+    "includes": ["**/*.ts", "**/*.js", "**/*.json", "!**/dist", "!crates/tauri-plugin-understudy/permissions/schemas"]
+  },
   "formatter": {
     "enabled": true,
     "indentStyle": "space",
