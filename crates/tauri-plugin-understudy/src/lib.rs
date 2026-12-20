@@ -26,6 +26,10 @@
 //! reports focus (`document.hasFocus()`), as the user's window would. The app should
 //! also skip anything keyed by identity rather than profile, such as a
 //! single-instance lock, and saved window placement; [`isolated`] tells it.
+//!
+//! An isolated instance also has [stand-ins](stand_ins): what the app would ask
+//! the operating system, such as which file a file dialog opens, a test answers
+//! instead, so no native panel ever appears in front of the user.
 
 #[cfg(not(debug_assertions))]
 compile_error!("Understudy executes arbitrary scripts and is limited to debug builds");
@@ -36,6 +40,7 @@ mod launch;
 #[cfg(target_os = "macos")]
 mod macos;
 mod server;
+pub mod stand_ins;
 
 use std::sync::Arc;
 
@@ -45,6 +50,7 @@ use tauri::WebviewWindow;
 use tauri::{AppHandle, Manager, RunEvent, Runtime};
 
 pub use launch::{isolated, isolation_root, validate};
+pub use stand_ins::{stand_ins, StandInError, StandIns};
 
 /// Records shadow roots, closed ones included, so locators can search inside
 /// them. The name of the registry is shared with the page runtime.
@@ -52,6 +58,11 @@ const SHADOW_ROOTS_SCRIPT: &str = include_str!("shadow-roots.js");
 /// Makes an isolated instance's page report focus, which the instance never
 /// takes from the system.
 const FOCUS_EMULATION_SCRIPT: &str = include_str!("focus-emulation.js");
+/// Gives an isolated instance's pages `window.__understudyStandIns`.
+const STAND_INS_SCRIPT: &str = include_str!("stand-ins.js");
+/// The capability an isolated instance grants its own windows for the page's
+/// stand-in command (`permissions/default.toml` grants the same statically).
+const STAND_INS_CAPABILITY: &str = "understudy-stand-ins";
 /// The session file in the app's cache directory when the launch names none.
 const DEFAULT_SESSION_FILE: &str = "understudy-session.json";
 
@@ -101,11 +112,22 @@ impl<R: Runtime> Builder<R> {
         let mut init_script = SHADOW_ROOTS_SCRIPT.to_owned();
         if isolated() {
             init_script.push_str(FOCUS_EMULATION_SCRIPT);
+            init_script.push_str(STAND_INS_SCRIPT);
         }
         tauri::plugin::Builder::new("understudy")
             .js_init_script(init_script)
+            .invoke_handler(tauri::generate_handler![stand_ins::stand_in])
             .setup(move |app, _api| {
                 launch::check_resolved_paths(app)?;
+                if isolated() {
+                    app.manage(Arc::new(StandIns::default()));
+                    // Local pages of any window; remote content never gets it.
+                    app.add_capability(
+                        tauri::ipc::CapabilityBuilder::new(STAND_INS_CAPABILITY)
+                            .window("*")
+                            .permission("understudy:allow-stand-in"),
+                    )?;
+                }
                 // No Dock icon or menu bar for a test instance.
                 #[cfg(target_os = "macos")]
                 if isolated() {
@@ -182,5 +204,11 @@ mod tests {
     fn the_shadow_root_registry_matches_the_page_runtime() {
         // packages/understudy/src/page/globals.ts reads the same property.
         assert!(super::SHADOW_ROOTS_SCRIPT.contains("\"__understudyShadowRoots\""));
+    }
+
+    #[test]
+    fn the_page_asks_through_the_command_the_plugin_registers() {
+        assert!(super::STAND_INS_SCRIPT.contains("\"plugin:understudy|stand_in\""));
+        assert!(super::STAND_INS_SCRIPT.contains("\"__understudyStandIns\""));
     }
 }

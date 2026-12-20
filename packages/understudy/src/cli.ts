@@ -41,6 +41,10 @@ Commands:
   invoke <command> [json-args]     call a Tauri command as the frontend does
   screenshot <file>                capture the webview (.png or .jpg)
   viewport [<width>x<height>]      print or set the window's viewport
+  stand-ins                        what an isolated instance asked its stand-ins, and queued answers
+  answer <kind> <json>             queue the answer to the next <kind> request, e.g.
+                                   answer dialog.open '["/tmp/book.epub"]' (null cancels)
+  respond <id> <json>              answer a stand-in request that waits
   launch [--viewport WxH] [-- <app arguments>]
                                    start an isolated instance in the background through
                                    the config; prints its session file for --session
@@ -256,6 +260,15 @@ async function main(): Promise<void> {
       print(file);
       break;
     }
+    case "stand-ins":
+      print(await app.endpoint.standIns());
+      break;
+    case "answer":
+      await app.standIns.queue(need(1, "kind"), JSON.parse(need(2, "answer")));
+      break;
+    case "respond":
+      await app.standIns.respond(Number(need(1, "id")), JSON.parse(need(2, "answer")));
+      break;
     case "viewport":
       print(positionals[1] ? await app.setViewport(parseSize(positionals[1])) : await app.viewport());
       break;

@@ -9,6 +9,10 @@
 //! | `POST /v1/screenshot` | `{ window?, format? }` | PNG or JPEG bytes |
 //! | `POST /v1/window` | `{ window?, size?: { width, height } }` | window geometry |
 //! | `POST /v1/quit` | | 202, then the app's quit hook |
+//! | `GET /v1/stand-ins` | | `{ requests, queued }` |
+//! | `POST /v1/stand-ins/queue` | `{ kind, answer }` | 204 |
+//! | `POST /v1/stand-ins/respond` | `{ id, answer }` | 204 |
+//! | `POST /v1/stand-ins/reset` | | 204 |
 //!
 //! Failures answer `{ error: { code, message } }` with codes `understudy/*`.
 
@@ -28,6 +32,7 @@ use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Manager, Runtime, WebviewWindow};
 
 use crate::eval::{self, EvalError};
+use crate::stand_ins::{RespondError, StandIns};
 use crate::QuitHook;
 
 /// The session and endpoint protocol. A driver accepts only the versions it
@@ -258,6 +263,37 @@ async fn route<R: Runtime>(server: &Server<R>, request: Request) -> Result<Respo
             quit(server.app.clone(), server.on_quit.clone());
             Ok(StatusCode::ACCEPTED.into_response())
         }
+        (Method::GET, "/v1/stand-ins") => Ok(Json(stand_ins(server)?.describe()).into_response()),
+        (Method::POST, "/v1/stand-ins/queue") => {
+            let request: QueueRequest = parse(&body)?;
+            stand_ins(server)?.queue(request.kind, request.answer);
+            Ok(StatusCode::NO_CONTENT.into_response())
+        }
+        (Method::POST, "/v1/stand-ins/respond") => {
+            let request: RespondRequest = parse(&body)?;
+            stand_ins(server)?
+                .respond(request.id, request.answer)
+                .map_err(|error| match error {
+                    RespondError::NoRequest => Failure::new(
+                        StatusCode::NOT_FOUND,
+                        "understudy/no-stand-in-request",
+                        format!("No stand-in request {}", request.id),
+                    ),
+                    RespondError::NotPending => Failure::new(
+                        StatusCode::CONFLICT,
+                        "understudy/stand-in-answered",
+                        format!(
+                            "Stand-in request {} no longer waits for an answer",
+                            request.id
+                        ),
+                    ),
+                })?;
+            Ok(StatusCode::NO_CONTENT.into_response())
+        }
+        (Method::POST, "/v1/stand-ins/reset") => {
+            stand_ins(server)?.reset();
+            Ok(StatusCode::NO_CONTENT.into_response())
+        }
         _ => Err(Failure::new(
             StatusCode::NOT_FOUND,
             "understudy/not-found",
@@ -293,6 +329,28 @@ fn window<R: Runtime>(
             format!("No window labelled {label}"),
         )
     })
+}
+
+fn stand_ins<R: Runtime>(server: &Server<R>) -> Result<Arc<StandIns>, Failure> {
+    crate::stand_ins(&server.app).ok_or_else(|| {
+        Failure::new(
+            StatusCode::CONFLICT,
+            "understudy/not-isolated",
+            "Stand-ins answer only in an isolated instance; this app was launched normally.",
+        )
+    })
+}
+
+#[derive(Deserialize)]
+struct QueueRequest {
+    kind: String,
+    answer: Value,
+}
+
+#[derive(Deserialize)]
+struct RespondRequest {
+    id: u64,
+    answer: Value,
 }
 
 fn session<R: Runtime>(app: &AppHandle<R>) -> Value {

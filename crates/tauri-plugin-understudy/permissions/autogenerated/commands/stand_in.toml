@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-stand-in"
+description = "Enables the stand_in command without any pre-configured scope."
+commands.allow = ["stand_in"]
+
+[[permission]]
+identifier = "deny-stand-in"
+description = "Denies the stand_in command without any pre-configured scope."
+commands.deny = ["stand_in"]

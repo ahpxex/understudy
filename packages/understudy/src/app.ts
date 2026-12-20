@@ -6,6 +6,7 @@ import { pageScript } from "./page-script";
 import type { Operation, Outcome } from "./protocol";
 import { parseSelector, type Selector } from "./selector";
 import { defaultSessionPath, readSession, type SessionInfo } from "./session";
+import { StandIns } from "./stand-ins";
 
 /**
  * What "ready" means for an app beyond a loaded document, e.g. a splash screen
@@ -41,6 +42,8 @@ export class App {
   /** Timeout of auto-waiting actions and assertions, in milliseconds. */
   defaultTimeout = 10_000;
   readonly keyboard: Keyboard;
+  /** Answers to what an isolated instance would ask the operating system, such as file dialogs. */
+  readonly standIns: StandIns;
   readonly #options: AppOptions;
 
   constructor(
@@ -48,6 +51,7 @@ export class App {
     options: AppOptions = {},
   ) {
     this.keyboard = new Keyboard(this);
+    this.standIns = new StandIns(endpoint, () => this.defaultTimeout);
     this.#options = options;
   }
 

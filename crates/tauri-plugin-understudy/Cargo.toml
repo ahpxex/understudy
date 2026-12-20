@@ -10,6 +10,7 @@ repository = "https://github.com/ahpxex/understudy"
 homepage = "https://github.com/ahpxex/understudy#readme"
 documentation = "https://docs.rs/tauri-plugin-understudy"
 readme = "README.md"
+links = "tauri-plugin-understudy"
 keywords = ["tauri", "tauri-plugin", "e2e", "testing", "automation"]
 categories = ["development-tools::testing", "gui"]
 
@@ -22,6 +23,12 @@ serde_json = "1"
 sha2 = "0.10"
 uuid = { version = "1", features = ["v4"] }
 log = "0.4"
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "time", "sync"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 cocoa = "0.25"

@@ -88,4 +88,38 @@ export class Endpoint {
   async quit(): Promise<void> {
     await this.#request("/v1/quit", {});
   }
+
+  /** Requests the app made of its stand-ins, oldest first, and answers queued per kind. */
+  async standIns(): Promise<StandInsState> {
+    const response = await this.#request("/v1/stand-ins");
+    return (await response.json()) as StandInsState;
+  }
+
+  async queueStandIn(kind: string, answer: unknown): Promise<void> {
+    await this.#request("/v1/stand-ins/queue", { kind, answer: answer ?? null });
+  }
+
+  async respondToStandIn(id: number, answer: unknown): Promise<void> {
+    await this.#request("/v1/stand-ins/respond", { id, answer: answer ?? null });
+  }
+
+  async resetStandIns(): Promise<void> {
+    await this.#request("/v1/stand-ins/reset", {});
+  }
+}
+
+/** A request the app made of a stand-in (see `StandIns`). */
+export interface RecordedStandIn {
+  id: number;
+  kind: string;
+  request: unknown;
+  /** `unanswered`: no answer came in time, or a reset dropped it. */
+  status: "pending" | "answered" | "unanswered";
+  answer: unknown;
+}
+
+export interface StandInsState {
+  requests: RecordedStandIn[];
+  /** Answers still queued, per kind. */
+  queued: Record<string, number>;
 }
