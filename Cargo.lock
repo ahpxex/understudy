@@ -3110,6 +3110,8 @@ dependencies = [
  "tauri-plugin",
  "tokio",
  "uuid",
+ "webview2-com",
+ "windows",
 ]
 
 [[package]]

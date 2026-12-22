@@ -31,7 +31,7 @@ export interface Viewport {
 /** A throwaway profile and the directories the app resolves inside it. */
 export interface Profile {
   readonly root: string;
-  /** The app's HOME. */
+  /** The app's HOME (USERPROFILE on Windows). */
   readonly home: string;
   /** Tauri's `app_data_dir` for the identifier. */
   readonly dataDir: string;
@@ -67,7 +67,8 @@ export interface LaunchOptions {
    * The language the system reports to the app, a BCP 47 tag such as `en-US`,
    * so the UI does not follow the host's. On macOS it goes in the arguments
    * (`-AppleLanguages`, `-AppleLocale`), which apps that reject unknown
-   * arguments must tolerate; on Linux in `LANGUAGE`.
+   * arguments must tolerate; on Linux in `LANGUAGE`; on Windows it is the
+   * webview's language, which the rest of the system's settings do not follow.
    */
   locale?: string;
 }
@@ -88,11 +89,12 @@ const PROFILE_PREFIX = "understudy-";
 
 /** Creates an empty profile for `identifier` and the environment that selects it. */
 export function createProfile(identifier: string): Profile {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), PROFILE_PREFIX)));
+  // `native` also spells out the short (8.3) names Windows may use for the temporary directory.
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), PROFILE_PREFIX)));
   writeFileSync(join(root, PROFILE_MARKER), identifier);
   const home = join(root, "home");
   mkdirSync(home, { recursive: true });
-  const env: Record<string, string> = { HOME: home };
+  const env: Record<string, string> = process.platform === "win32" ? {} : { HOME: home };
   let dataDir: string;
   let cacheDir: string;
   if (process.platform === "darwin") {
@@ -107,9 +109,18 @@ export function createProfile(identifier: string): Profile {
     for (const dir of [env.XDG_DATA_HOME, env.XDG_CONFIG_HOME, env.XDG_CACHE_HOME]) mkdirSync(dir, { recursive: true });
     dataDir = join(env.XDG_DATA_HOME, identifier);
     cacheDir = join(env.XDG_CACHE_HOME, identifier);
+  } else if (process.platform === "win32") {
+    // Windows resolves both AppData directories under USERPROFILE and offers
+    // them only if they exist; some programs read the variables instead.
+    env.USERPROFILE = home;
+    env.APPDATA = join(home, "AppData", "Roaming");
+    env.LOCALAPPDATA = join(home, "AppData", "Local");
+    for (const dir of [env.APPDATA, env.LOCALAPPDATA]) mkdirSync(dir, { recursive: true });
+    dataDir = join(env.APPDATA, identifier);
+    cacheDir = join(env.LOCALAPPDATA, identifier);
   } else {
     rmSync(root, { recursive: true, force: true });
-    throw new Error("Isolated instances are supported on macOS and Linux");
+    throw new Error("Isolated instances are supported on macOS, Linux and Windows");
   }
   return {
     root,
@@ -295,7 +306,29 @@ function localeLaunch(locale: string | undefined): { args: string[]; env: Record
     // The argument domain overrides the user's preferences for this process, WebKit's languages included.
     return { args: ["-AppleLanguages", `("${locale}")`, "-AppleLocale", posix], env: {} };
   }
+  if (process.platform === "win32") {
+    return { args: [], env: { [WEBVIEW2_ARGUMENTS]: `--lang=${locale}` } };
+  }
   return { args: [], env: { LANGUAGE: posix } };
+}
+
+/** Browser arguments WebView2 adds to the ones the app gives it. */
+const WEBVIEW2_ARGUMENTS = "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS";
+/**
+ * Keeps a webview working at full rate behind other windows, where Chromium
+ * otherwise slows its timers and stops its frames (the plugin does the same
+ * for WebKit on macOS).
+ */
+const WEBVIEW2_IN_BACKGROUND = [
+  "--disable-backgrounding-occluded-windows",
+  "--disable-background-timer-throttling",
+  "--disable-renderer-backgrounding",
+];
+
+/** The environment that keeps an isolated instance's webview working in the background. */
+function backgroundLaunch(env: NodeJS.ProcessEnv): Record<string, string> {
+  if (process.platform !== "win32") return {};
+  return { [WEBVIEW2_ARGUMENTS]: [env[WEBVIEW2_ARGUMENTS], ...WEBVIEW2_IN_BACKGROUND].filter(Boolean).join(" ") };
 }
 
 /** Starts the binary on a prepared profile and resolves once it is ready. */
@@ -307,12 +340,12 @@ async function start(profile: Profile, options: LaunchOptions, deadline: number)
   const log = openSync(profile.logFile, "a");
   // Resolved here: the child starts in the profile, where a relative path would point.
   const locale = localeLaunch(options.locale);
+  const base = { ...process.env, ...options.env, ...locale.env };
   const child = spawn(resolve(options.binary), [...(options.args ?? []), ...locale.args], {
     cwd: profile.root,
     env: {
-      ...process.env,
-      ...options.env,
-      ...locale.env,
+      ...base,
+      ...backgroundLaunch(base),
       ...profile.env,
       UNDERSTUDY_ROOT: profile.root,
       UNDERSTUDY_SESSION: profile.sessionFile,

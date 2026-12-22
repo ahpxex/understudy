@@ -20,7 +20,7 @@ export interface AppOptions {
   ready?: ReadyCheck;
   /**
    * Captures the screen another way than the endpoint's webview capture
-   * (macOS only): a simulator or an emulator captures its whole screen.
+   * (desktop): a simulator or an emulator captures its whole screen.
    */
   screenshot?: (format: "png" | "jpeg") => Promise<Uint8Array>;
 }

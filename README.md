@@ -302,7 +302,7 @@ header or a foreign `Host`.
 | --- | --- | --- |
 | `GET /v1/session` | | identity, pid, windows, isolation |
 | `POST /v1/eval` | `{ expression, window?, timeoutMs? }` | `{ value }`; promises are awaited |
-| `POST /v1/screenshot` | `{ window?, format?: "png" \| "jpeg" }` | image bytes (macOS) |
+| `POST /v1/screenshot` | `{ window?, format?: "png" \| "jpeg" }` | image bytes (desktop) |
 | `POST /v1/window` | `{ window?, size?: { width, height } }` | window geometry |
 | `POST /v1/quit` | | 202, then the app's quit hook |
 | `GET /v1/stand-ins` | | `{ requests, queued }` (isolated instances) |
@@ -315,7 +315,8 @@ Failures answer `{ error: { code: "understudy/…", message } }`.
 An isolated launch sets `UNDERSTUDY_ROOT` (the profile), `UNDERSTUDY_SESSION` and
 `UNDERSTUDY_VIEWPORT` (`<width>x<height>`), and points `HOME` (with
 `CFFIXED_USER_HOME` on macOS, `XDG_DATA_HOME`/`XDG_CONFIG_HOME`/`XDG_CACHE_HOME` on
-Linux) into the profile. `validate` rejects the launch unless all of them stay inside
+Linux; on Windows `USERPROFILE`, `APPDATA` and `LOCALAPPDATA` instead) into the
+profile. `validate` rejects the launch unless all of them stay inside
 it, and the plugin checks the data and cache directories Tauri resolved before the
 app stores anything.
 
@@ -328,8 +329,10 @@ app stores anything.
   OS-level tools. Tab and Shift+Tab move focus through the
   document's sequential focus order as the browser would, within one document: they
   do not step into or out of frames, and past the last stop focus wraps to the first.
-- Desktop screenshots are implemented for macOS. Isolated instances run on macOS and
-  Linux and are refused on Windows; so far they have been exercised on macOS only.
+- On Linux an instance needs a display (`xvfb-run` gives a headless machine one), and
+  its window opens in front: X11 and Wayland leave stacking to the window manager.
+- An isolated profile holds files. State the system keeps by user account, such as the
+  Windows registry and credential store, is shared between instances of one identity.
 - Phones: the iOS simulator and the Android emulator (exercised on Apple silicon with
   an arm64 image), not physical devices. Synthetic input is DOM events there too:
   touch gestures such as swipes are not synthesized.

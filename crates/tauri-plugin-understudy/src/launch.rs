@@ -84,13 +84,16 @@ pub fn validate(config: &tauri::Config, isolation_identifier: Option<&str>) -> R
             config.identifier
         ));
     }
-    if cfg!(windows) {
-        return Err("isolated profiles are not supported on Windows".into());
-    }
     let root = root
         .canonicalize()
         .map_err(|error| format!("{ROOT_ENV} is unavailable: {error}"))?;
-    let mut redirected = vec!["HOME"];
+    // Windows finds a user's AppData, roaming and local, under USERPROFILE.
+    // `check_resolved_paths` then checks where they really came out.
+    let mut redirected = if cfg!(windows) {
+        vec!["USERPROFILE", "APPDATA", "LOCALAPPDATA"]
+    } else {
+        vec!["HOME"]
+    };
     if cfg!(target_os = "macos") {
         // Foundation, and with it WebKit's website data, reads this one.
         redirected.push("CFFIXED_USER_HOME");

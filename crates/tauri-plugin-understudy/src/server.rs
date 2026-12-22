@@ -408,30 +408,34 @@ async fn screenshot<R: Runtime>(
     request: ScreenshotRequest,
 ) -> Result<Response, Failure> {
     let window = window(server, request.window.as_deref())?;
-    #[cfg(target_os = "macos")]
+    #[cfg(desktop)]
     {
-        let bytes = crate::macos::snapshot(&window, request.format)
-            .await
-            .map_err(|message| {
-                Failure::new(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "understudy/capture-failed",
-                    message,
-                )
-            })?;
+        #[cfg(target_os = "linux")]
+        use crate::linux::snapshot;
+        #[cfg(target_os = "macos")]
+        use crate::macos::snapshot;
+        #[cfg(windows)]
+        use crate::windows::snapshot;
+        let bytes = snapshot(&window, request.format).await.map_err(|message| {
+            Failure::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "understudy/capture-failed",
+                message,
+            )
+        })?;
         let content_type = match request.format {
             ImageFormat::Png => "image/png",
             ImageFormat::Jpeg => "image/jpeg",
         };
         Ok(([(header::CONTENT_TYPE, content_type)], Body::from(bytes)).into_response())
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(desktop))]
     {
         let _ = (window, request.format, Body::empty());
         Err(Failure::new(
             StatusCode::NOT_IMPLEMENTED,
             "understudy/unsupported",
-            "Screenshots are implemented for macOS only.",
+            "The webview of a mobile app is captured as part of its device's screen.",
         ))
     }
 }

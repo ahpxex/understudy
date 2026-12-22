@@ -35,6 +35,14 @@ cocoa = "0.25"
 objc = "0.2"
 block = "0.1"
 
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
+windows = { version = "0.62", features = [
+  "Win32_Foundation",
+  "Win32_System_Com_StructuredStorage",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
 [lints.rust]
 # objc 0.2's msg_send!/sel! expand `cfg(feature = "cargo-clippy")` inside this
 # crate; the value belongs to that macro, not to a feature we could declare.

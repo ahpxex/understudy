@@ -37,10 +37,14 @@ compile_error!("Understudy executes arbitrary scripts and is limited to debug bu
 mod eval;
 mod files;
 mod launch;
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
 mod server;
 pub mod stand_ins;
+#[cfg(windows)]
+mod windows;
 
 use std::sync::Arc;
 
@@ -192,7 +196,11 @@ pub fn present<R: Runtime>(window: &WebviewWindow<R>) -> tauri::Result<()> {
     {
         macos::show_behind_other_windows(window)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    {
+        windows::show_behind_other_windows(window)
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
     {
         window.show()
     }
