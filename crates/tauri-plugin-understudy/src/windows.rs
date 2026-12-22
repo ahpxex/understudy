@@ -1,17 +1,17 @@
-//! Windows: a window shown behind the others, and captures of the webview
-//! itself.
+//! Windows: a window shown behind the others whose page behaves as focused,
+//! and captures of the webview itself.
 
 use std::ffi::c_void;
 use std::time::Duration;
 
 use tauri::{Runtime, WebviewWindow};
 use tokio::sync::oneshot;
-use webview2_com::CapturePreviewCompletedHandler;
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     ICoreWebView2Controller, COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_JPEG,
     COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG,
 };
-use windows::core::Interface;
+use webview2_com::{CallDevToolsProtocolMethodCompletedHandler, CapturePreviewCompletedHandler};
+use windows::core::{w, Interface};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Com::StructuredStorage::CreateStreamOnHGlobal;
 use windows::Win32::System::Com::{IStream, STREAM_SEEK_END, STREAM_SEEK_SET};
@@ -49,20 +49,64 @@ pub fn show_behind_other_windows<R: Runtime>(window: &WebviewWindow<R>) -> tauri
     })
 }
 
+/// Makes the page behave as the focused one though its window never is.
+/// Chromium moves `document.activeElement` in an unfocused page but fires no
+/// `focus` or `blur` there, so a form that saves when a field loses focus
+/// would never save. This is the switch browser automation uses for its pages;
+/// it holds for the webview's lifetime, across navigations.
+pub fn emulate_focus<R: Runtime>(window: &WebviewWindow<R>) -> tauri::Result<()> {
+    window.with_webview(|webview| {
+        let warn = |error: windows::core::Error| {
+            log::warn!("understudy: could not emulate the page's focus: {error}");
+        };
+        let controller = webview.controller();
+        let Some(controller) = borrow_controller(&controller) else {
+            return;
+        };
+        let handler =
+            CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |result, _answer| {
+                if let Err(error) = result {
+                    warn(error);
+                }
+                Ok(())
+            }));
+        // SAFETY: on the thread that owns the webview; the handler is reference
+        // counted and outlives the call.
+        let asked = unsafe {
+            controller.CoreWebView2().and_then(|view| {
+                view.CallDevToolsProtocolMethod(
+                    w!("Emulation.setFocusEmulationEnabled"),
+                    w!("{\"enabled\":true}"),
+                    &handler,
+                )
+            })
+        };
+        if let Err(error) = asked {
+            warn(error);
+        }
+    })
+}
+
+/// The webview's controller as this plugin's bindings know it. The app's Tauri
+/// may resolve another release of webview2-com than this plugin; the COM
+/// interface behind both is the same one.
+fn borrow_controller<C>(controller: &C) -> Option<&ICoreWebView2Controller> {
+    const { assert!(size_of::<C>() == size_of::<*mut c_void>()) };
+    // SAFETY: `C` is the controller's COM interface, which is `repr(transparent)`
+    // over its pointer, and `controller` keeps it alive for the borrow.
+    unsafe {
+        let pointer = &*std::ptr::from_ref(controller).cast::<*mut c_void>();
+        ICoreWebView2Controller::from_raw_borrowed(pointer)
+    }
+}
+
 /// Captures the webview's visible viewport at device resolution.
 pub async fn snapshot<R: Runtime>(window: &WebviewWindow<R>, format: ImageFormat) -> Captured {
     let (sender, receiver) = oneshot::channel();
     window
         .with_webview(move |webview| {
             let controller = webview.controller();
-            // The app's Tauri may resolve another release of webview2-com than
-            // this plugin; the COM interface behind both is the same one.
-            // SAFETY: a COM interface is `repr(transparent)` over its pointer,
-            // and `controller` keeps it alive for the borrow.
-            let controller = unsafe { std::mem::transmute::<&_, &*mut c_void>(&controller) };
-            let Some(controller) =
-                (unsafe { ICoreWebView2Controller::from_raw_borrowed(controller) })
-            else {
+            let Some(controller) = borrow_controller(&controller) else {
                 let _ = sender.send(Err("the webview has no controller".to_owned()));
                 return;
             };

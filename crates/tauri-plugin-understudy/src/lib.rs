@@ -198,6 +198,7 @@ pub fn present<R: Runtime>(window: &WebviewWindow<R>) -> tauri::Result<()> {
     }
     #[cfg(windows)]
     {
+        windows::emulate_focus(window)?;
         windows::show_behind_other_windows(window)
     }
     #[cfg(not(any(target_os = "macos", windows)))]

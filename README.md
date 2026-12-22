@@ -11,7 +11,9 @@ retrying assertions, and a CLI that agents and developers use against a running 
   OS focus. Isolated test instances start without activating the app, have no Dock
   icon, open behind other windows and keep rendering at full rate there. Their page
   still reports focus (`document.hasFocus()`), as browser automation emulates it, so
-  behavior that waits for the user's attention runs as in front of the user.
+  behavior that waits for the user's attention runs as in front of the user, and a
+  field that saves when it loses focus does (on Windows through WebView2's focus
+  emulation, since Chromium sends no focus events to an unfocused page).
 - **Code first.** Tests are ordinary `bun test` files that run in parallel, each
   with its own throwaway profile.
 
