@@ -14,7 +14,7 @@ build. Put it behind a feature that only debug and test builds enable:
 understudy = ["dep:tauri-plugin-understudy"]
 
 [dependencies]
-tauri-plugin-understudy = { version = "0.2", optional = true }
+tauri-plugin-understudy = { version = "0.3", optional = true }
 ```
 
 ```rust
