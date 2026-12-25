@@ -50,7 +50,7 @@ release build. Put it behind a cargo feature that only debug and test builds ena
 understudy = ["dep:tauri-plugin-understudy"]
 
 [dependencies]
-tauri-plugin-understudy = { version = "0.3", optional = true }
+tauri-plugin-understudy = { version = "0.4", optional = true }
 ```
 
 ```rust
@@ -177,6 +177,63 @@ Selector strings: `role=button[name="Save"]`, `text=Save`, `text="Exact"`,
 `label=…`, `placeholder=…`, `title=…`, `alt=…`, `testid=…`, `ref=e12`, `css=…` or bare
 CSS; chain with ` >> `, pick with `nth=0`, enter an iframe with `frame`.
 
+## Measure performance
+
+`app.measure(action, { until })` does something in the app and answers what it cost,
+seen from the page and from the operating system at once:
+
+```ts
+import { expect, metric, repeat } from "@ahpx/understudy";
+
+const opened = await app.measure(() => app.getByRole("button", { name: "Open" }).click(), {
+  until: app.getByRole("article"), // the effect, watched in the page on every frame
+  settle: 1_000, // keep recording for an animation that goes on
+});
+opened.duration; // ms from the input to the first frame with the effect
+opened.frames; // { count, dropped, longest, median, p95, rate, interval, stalls }
+opened.inputs; // per input: the page's own work, and when the next frame was out
+opened.commands; // every Tauri command: name, time, duration, size, failure
+opened.cpu; // ms per process role, and the load as a share of one core
+opened.memory; // { before, after }, bytes per process role
+```
+
+- `until` is a locator, `{ locator, state }`, or a function that runs in the page. It
+  must not hold before the action, so a measurement cannot end before it began.
+- `app.memory()`, `app.cpu(during)` and `app.processes()` read the app's processes,
+  the webview's included (page, GPU, network), which the system lists apart from the
+  app. `app.startup` has when a launched app first painted, had loaded and was ready.
+- `await expect(app).toHoldMemory(step, { perRound, rounds, warmup, settle, peak })`
+  repeats a step and fails if the app keeps more with every round. It takes the median
+  slope of the readings after the warm-up, so one late garbage collection does not
+  decide it. A webview gives some memory back only after seconds of idling: raise
+  `settle` before you call something a leak.
+- `commandTotals(measured.commands)` adds the commands up by name.
+- `metric(name, samples, { unit, max })` notes a figure, the median of its samples,
+  and fails the test above `max`; `repeat(times, sample)` collects the samples.
+  `understudy test --metrics=now.json` writes what all files noted, with the machine it
+  ran on, and prints it; `--baseline=before.json` compares it with an earlier report and
+  fails the run if a figure is worse by more than `--tolerance` (0.25) and its noise.
+
+Measure a build with the optimizations of a release, one test file at a time
+(`--parallel=1`), on a machine that has nothing else to do.
+
+## Read the app's log
+
+`app.logs` reads three sources as one: the files in the app's log directory (where
+`tauri-plugin-log` writes them), what the process prints, and the pages' console with
+the errors and rejections no one caught. A line that the app writes to its file and to
+stdout is listed once.
+
+```ts
+const before = await app.logs.mark();
+await app.getByRole("button", { name: "Sync" }).click();
+await app.logs.waitFor(/sync finished in \d+ ms/, { since: before });
+const problems = await app.logs.read({ since: before, level: "warn" });
+
+await expect(app).toHaveLogged("sync finished", { since: before });
+await expect(app).toHaveLoggedNoErrors({ except: ["the relay is offline"] });
+```
+
 ## Native panels: stand-ins
 
 Synthetic events cannot reach a native open or save panel, and an isolated instance
@@ -279,6 +336,9 @@ understudy snapshot                       # the dev build named by devIdentifier
 understudy click 'role=button[name="New note"]'
 understudy press ControlOrMeta+K
 understudy screenshot /tmp/shot.png
+understudy logs --level warn --follow     # the log as it is written
+understudy memory                         # bytes per process
+understudy measure 10                     # frames, commands and CPU of the next 10 s
 
 understudy launch -- <app arguments>      # an isolated instance; prints its session file
 understudy snapshot --session <file>
@@ -306,6 +366,8 @@ header or a foreign `Host`.
 | `POST /v1/eval` | `{ expression, window?, timeoutMs? }` | `{ value }`; promises are awaited |
 | `POST /v1/screenshot` | `{ window?, format?: "png" \| "jpeg" }` | image bytes (desktop) |
 | `POST /v1/window` | `{ window?, size?: { width, height } }` | window geometry |
+| `GET /v1/processes` | | `{ processes: [{ pid, role, memory, peakMemory, cpuMs }] }` (desktop) |
+| `POST /v1/logs` | `{ console?, files? }`, the positions of the last answer | `{ console, position, files }` from there on |
 | `POST /v1/quit` | | 202, then the app's quit hook |
 | `GET /v1/stand-ins` | | `{ requests, queued }` (isolated instances) |
 | `POST /v1/stand-ins/queue` | `{ kind, answer }` | 204 |
@@ -335,6 +397,17 @@ app stores anything.
   its window opens in front: X11 and Wayland leave stacking to the window manager.
 - An isolated profile holds files. State the system keeps by user account, such as the
   Windows registry and credential store, is shared between instances of one identity.
+- Frames are those the page's thread prepares (`requestAnimationFrame`). Scrolling and
+  animations that the compositor runs alone can be smoother than they say, or stutter
+  without showing there. A stall says when and for how long, not which code: use the
+  webview's own profiler for that.
+- Commands are timed where Tauri sends them over its custom protocol: not on Android,
+  and not for a page whose policy makes Tauri fall back to messages.
+- Memory is what each system bills a process: the physical footprint on macOS, the
+  proportional set size with swap on Linux, private bytes on Windows. Compare figures of
+  one machine only. Processes are read on desktops, not on phones.
+- The console is recorded in isolated instances only; log files and process output in
+  every instance the driver can read them from.
 - Phones: the iOS simulator and the Android emulator (exercised on Apple silicon with
   an arm64 image), not physical devices. Synthetic input is DOM events there too:
   touch gestures such as swipes are not synthesized.
