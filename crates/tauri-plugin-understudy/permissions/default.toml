@@ -1,5 +1,5 @@
 "$schema" = "schemas/schema.json"
 
 [default]
-description = "Lets an isolated instance's pages ask the stand-ins. The plugin grants this to its own windows at runtime in an isolated instance; a normal launch answers the command with understudy/not-isolated."
-permissions = ["allow-stand-in"]
+description = "Lets an isolated instance's pages ask the stand-ins and hand over their console. The plugin grants this to its own windows at runtime in an isolated instance; a normal launch answers stand_in with understudy/not-isolated and keeps no console."
+permissions = ["allow-stand-in", "allow-console"]

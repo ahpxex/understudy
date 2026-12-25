@@ -295,6 +295,18 @@
       "type": "string",
       "oneOf": [
         {
+          "description": "Enables the console command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-console",
+          "markdownDescription": "Enables the console command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the console command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-console",
+          "markdownDescription": "Denies the console command without any pre-configured scope."
+        },
+        {
           "description": "Enables the stand_in command without any pre-configured scope.",
           "type": "string",
           "const": "allow-stand-in",
@@ -307,10 +319,10 @@
           "markdownDescription": "Denies the stand_in command without any pre-configured scope."
         },
         {
-          "description": "Lets an isolated instance's pages ask the stand-ins. The plugin grants this to its own windows at runtime in an isolated instance; a normal launch answers the command with understudy/not-isolated.\n#### This default permission set includes:\n\n- `allow-stand-in`",
+          "description": "Lets an isolated instance's pages ask the stand-ins and hand over their console. The plugin grants this to its own windows at runtime in an isolated instance; a normal launch answers stand_in with understudy/not-isolated and keeps no console.\n#### This default permission set includes:\n\n- `allow-stand-in`\n- `allow-console`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Lets an isolated instance's pages ask the stand-ins. The plugin grants this to its own windows at runtime in an isolated instance; a normal launch answers the command with understudy/not-isolated.\n#### This default permission set includes:\n\n- `allow-stand-in`"
+          "markdownDescription": "Lets an isolated instance's pages ask the stand-ins and hand over their console. The plugin grants this to its own windows at runtime in an isolated instance; a normal launch answers stand_in with understudy/not-isolated and keeps no console.\n#### This default permission set includes:\n\n- `allow-stand-in`\n- `allow-console`"
         }
       ]
     }

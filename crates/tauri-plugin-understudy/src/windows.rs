@@ -7,8 +7,9 @@ use std::time::Duration;
 use tauri::{Runtime, WebviewWindow};
 use tokio::sync::oneshot;
 use webview2_com::Microsoft::Web::WebView2::Win32::{
-    ICoreWebView2Controller, COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_JPEG,
-    COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG,
+    ICoreWebView2Controller, ICoreWebView2Environment8, ICoreWebView2_2,
+    COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_JPEG, COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG,
+    COREWEBVIEW2_PROCESS_KIND_GPU, COREWEBVIEW2_PROCESS_KIND_RENDERER,
 };
 use webview2_com::{CallDevToolsProtocolMethodCompletedHandler, CapturePreviewCompletedHandler};
 use windows::core::{w, Interface};
@@ -19,9 +20,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SetWindowPos, HWND_BOTTOM, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
 };
 
+use crate::processes::Role;
 use crate::server::ImageFormat;
 
 const CAPTURE_TIMEOUT: Duration = Duration::from_secs(10);
+const PROCESSES_TIMEOUT: Duration = Duration::from_secs(10);
 
 type Captured = Result<Vec<u8>, String>;
 
@@ -180,5 +183,58 @@ fn read_all(stream: &IStream) -> windows::core::Result<Vec<u8>> {
             .ok()?;
         bytes.truncate(read as usize);
         Ok(bytes)
+    }
+}
+
+/// The processes WebView2 runs for the webview's environment. Its network
+/// service is one of several utility processes it does not tell apart, so
+/// those, the browser process and the rest are `Other`.
+pub async fn webview_processes<R: Runtime>(
+    window: &WebviewWindow<R>,
+) -> Result<Vec<(u32, Role)>, String> {
+    let (sender, receiver) = oneshot::channel();
+    window
+        .with_webview(move |webview| {
+            let controller = webview.controller();
+            let found = match borrow_controller(&controller) {
+                Some(controller) => list_processes(controller).map_err(|error| error.to_string()),
+                None => Err("the webview has no controller".to_owned()),
+            };
+            // A request that gave up has no one waiting for the answer.
+            let _ = sender.send(found);
+        })
+        .map_err(|error| error.to_string())?;
+    tokio::time::timeout(PROCESSES_TIMEOUT, receiver)
+        .await
+        .map_err(|_| "the webview did not name its processes in time".to_owned())?
+        .map_err(|_| "the webview was closed".to_owned())?
+}
+
+fn list_processes(controller: &ICoreWebView2Controller) -> windows::core::Result<Vec<(u32, Role)>> {
+    // SAFETY: on the thread that owns the webview; every out pointer is to a
+    // local that outlives its call.
+    unsafe {
+        let environment = controller
+            .CoreWebView2()?
+            .cast::<ICoreWebView2_2>()?
+            .Environment()?
+            .cast::<ICoreWebView2Environment8>()?;
+        let processes = environment.GetProcessInfos()?;
+        let mut count = 0;
+        processes.Count(&mut count)?;
+        let mut found = Vec::with_capacity(count as usize);
+        for index in 0..count {
+            let process = processes.GetValueAtIndex(index)?;
+            let (mut pid, mut kind) = Default::default();
+            process.ProcessId(&mut pid)?;
+            process.Kind(&mut kind)?;
+            let role = match kind {
+                COREWEBVIEW2_PROCESS_KIND_RENDERER => Role::Page,
+                COREWEBVIEW2_PROCESS_KIND_GPU => Role::Gpu,
+                _ => Role::Other,
+            };
+            found.push((pid as u32, role));
+        }
+        Ok(found)
     }
 }

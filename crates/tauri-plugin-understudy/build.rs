@@ -1,5 +1,5 @@
-// The page's stand-in command and its permission (`understudy:allow-stand-in`).
-const COMMANDS: &[&str] = &["stand_in"];
+// The page's commands and their permissions (`understudy:allow-stand-in`, …).
+const COMMANDS: &[&str] = &["stand_in", "console"];
 
 fn main() {
     tauri_plugin::Builder::new(COMMANDS).build();

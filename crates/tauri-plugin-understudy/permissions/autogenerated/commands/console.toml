@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-console"
+description = "Enables the console command without any pre-configured scope."
+commands.allow = ["console"]
+
+[[permission]]
+identifier = "deny-console"
+description = "Denies the console command without any pre-configured scope."
+commands.deny = ["console"]

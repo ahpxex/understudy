@@ -39,8 +39,11 @@ mod files;
 mod launch;
 #[cfg(target_os = "linux")]
 mod linux;
+mod logs;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(desktop)]
+mod processes;
 mod server;
 pub mod stand_ins;
 #[cfg(windows)]
@@ -64,9 +67,11 @@ const SHADOW_ROOTS_SCRIPT: &str = include_str!("shadow-roots.js");
 const FOCUS_EMULATION_SCRIPT: &str = include_str!("focus-emulation.js");
 /// Gives an isolated instance's pages `window.__understudyStandIns`.
 const STAND_INS_SCRIPT: &str = include_str!("stand-ins.js");
+/// Hands an isolated instance's console over to the endpoint.
+const CONSOLE_SCRIPT: &str = include_str!("console.js");
 /// The capability an isolated instance grants its own windows for the page's
-/// stand-in command (`permissions/default.toml` grants the same statically).
-const STAND_INS_CAPABILITY: &str = "understudy-stand-ins";
+/// commands (`permissions/default.toml` grants the same statically).
+const PAGE_CAPABILITY: &str = "understudy-page";
 /// The session file in the app's cache directory when the launch names none.
 const DEFAULT_SESSION_FILE: &str = "understudy-session.json";
 
@@ -117,19 +122,22 @@ impl<R: Runtime> Builder<R> {
         if isolated() {
             init_script.push_str(FOCUS_EMULATION_SCRIPT);
             init_script.push_str(STAND_INS_SCRIPT);
+            init_script.push_str(CONSOLE_SCRIPT);
         }
         tauri::plugin::Builder::new("understudy")
             .js_init_script(init_script)
-            .invoke_handler(tauri::generate_handler![stand_ins::stand_in])
+            .invoke_handler(tauri::generate_handler![stand_ins::stand_in, logs::console])
             .setup(move |app, _api| {
                 launch::check_resolved_paths(app)?;
                 if isolated() {
                     app.manage(Arc::new(StandIns::default()));
+                    app.manage(logs::Console::default());
                     // Local pages of any window; remote content never gets it.
                     app.add_capability(
-                        tauri::ipc::CapabilityBuilder::new(STAND_INS_CAPABILITY)
+                        tauri::ipc::CapabilityBuilder::new(PAGE_CAPABILITY)
                             .window("*")
-                            .permission("understudy:allow-stand-in"),
+                            .permission("understudy:allow-stand-in")
+                            .permission("understudy:allow-console"),
                     )?;
                 }
                 // No Dock icon or menu bar for a test instance.
@@ -216,8 +224,9 @@ mod tests {
     }
 
     #[test]
-    fn the_page_asks_through_the_command_the_plugin_registers() {
+    fn the_page_uses_the_commands_the_plugin_registers() {
         assert!(super::STAND_INS_SCRIPT.contains("\"plugin:understudy|stand_in\""));
         assert!(super::STAND_INS_SCRIPT.contains("\"__understudyStandIns\""));
+        assert!(super::CONSOLE_SCRIPT.contains("\"plugin:understudy|console\""));
     }
 }

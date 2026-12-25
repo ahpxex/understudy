@@ -7,13 +7,15 @@ use std::time::Duration;
 
 use block::ConcreteBlock;
 use cocoa::base::{id, nil, NO};
-use objc::{class, msg_send, sel, sel_impl};
+use objc::{class, msg_send, sel, sel_impl, Message};
 use tauri::{Runtime, WebviewWindow};
 use tokio::sync::oneshot;
 
+use crate::processes::Role;
 use crate::server::ImageFormat;
 
 const CAPTURE_TIMEOUT: Duration = Duration::from_secs(10);
+const PROCESSES_TIMEOUT: Duration = Duration::from_secs(10);
 /// `WKInactiveSchedulingPolicyNone` (macOS 14+).
 const INACTIVE_SCHEDULING_NONE: isize = 2;
 /// `NSBitmapImageFileTypePNG` and `NSBitmapImageFileTypeJPEG`.
@@ -173,4 +175,43 @@ fn encode(image: &CgImage, format: ImageFormat) -> Result<Vec<u8>, String> {
         let _: () = msg_send![pool, drain];
         result
     }
+}
+
+/// The processes WebKit runs for a webview. They are XPC services, not
+/// children of the app, and which app they serve is not in the process table;
+/// the webview names them (SPI, checked before use).
+pub async fn webview_processes<R: Runtime>(
+    window: &WebviewWindow<R>,
+) -> Result<Vec<(u32, Role)>, String> {
+    let (sender, receiver) = oneshot::channel();
+    window
+        .with_webview(move |webview| unsafe {
+            let webview = webview.inner() as id;
+            let configuration: id = msg_send![webview, configuration];
+            let store: id = msg_send![configuration, websiteDataStore];
+            let mut found = Vec::new();
+            for (object, selector, role) in [
+                (webview, sel!(_webProcessIdentifier), Role::Page),
+                (webview, sel!(_gpuProcessIdentifier), Role::Gpu),
+                (store, sel!(_networkProcessIdentifier), Role::Network),
+            ] {
+                let responds: bool = msg_send![object, respondsToSelector: selector];
+                if !responds {
+                    log::warn!("understudy: WebKit does not name its {role:?} process");
+                    continue;
+                }
+                let pid: i32 = Message::send_message(&*object, selector, ()).unwrap_or_default();
+                // 0: not started yet, or it has crashed.
+                if pid > 0 {
+                    found.push((pid as u32, role));
+                }
+            }
+            // A request that gave up has no one waiting for the answer.
+            let _ = sender.send(found);
+        })
+        .map_err(|error| error.to_string())?;
+    tokio::time::timeout(PROCESSES_TIMEOUT, receiver)
+        .await
+        .map_err(|_| "the webview did not name its processes in time".to_owned())?
+        .map_err(|_| "the webview was closed".to_owned())
 }

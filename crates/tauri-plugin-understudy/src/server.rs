@@ -8,6 +8,8 @@
 //! | `POST /v1/eval` | `{ expression, window?, timeoutMs? }` | `{ value }` |
 //! | `POST /v1/screenshot` | `{ window?, format? }` | PNG or JPEG bytes |
 //! | `POST /v1/window` | `{ window?, size?: { width, height } }` | window geometry |
+//! | `GET /v1/processes` | | `{ processes }`: pid, role, memory and CPU time |
+//! | `POST /v1/logs` | `{ console?, files?: { [name]: offset } }` | `{ console, position, files }` |
 //! | `POST /v1/quit` | | 202, then the app's quit hook |
 //! | `GET /v1/stand-ins` | | `{ requests, queued }` |
 //! | `POST /v1/stand-ins/queue` | `{ kind, answer }` | 204 |
@@ -32,6 +34,7 @@ use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Manager, Runtime, WebviewWindow};
 
 use crate::eval::{self, EvalError};
+use crate::logs::LogsRequest;
 use crate::stand_ins::{RespondError, StandIns};
 use crate::QuitHook;
 
@@ -259,6 +262,8 @@ async fn route<R: Runtime>(server: &Server<R>, request: Request) -> Result<Respo
         (Method::POST, "/v1/eval") => evaluate(server, parse(&body)?).await,
         (Method::POST, "/v1/screenshot") => screenshot(server, parse(&body)?).await,
         (Method::POST, "/v1/window") => window_geometry(server, parse(&body)?),
+        (Method::GET, "/v1/processes") => processes(server).await,
+        (Method::POST, "/v1/logs") => logs(server, parse(&body)?).await,
         (Method::POST, "/v1/quit") => {
             quit(server.app.clone(), server.on_quit.clone());
             Ok(StatusCode::ACCEPTED.into_response())
@@ -438,6 +443,64 @@ async fn screenshot<R: Runtime>(
             "The webview of a mobile app is captured as part of its device's screen.",
         ))
     }
+}
+
+/// The app's processes with what they use (`processes.rs`).
+async fn processes<R: Runtime>(server: &Server<R>) -> Result<Response, Failure> {
+    #[cfg(desktop)]
+    {
+        let failed = |message: String| {
+            Failure::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "understudy/processes-failed",
+                message,
+            )
+        };
+        #[cfg(target_os = "linux")]
+        let found = tauri::async_runtime::spawn_blocking(crate::processes::find)
+            .await
+            .map_err(|error| failed(error.to_string()))?;
+        #[cfg(not(target_os = "linux"))]
+        let found = {
+            #[cfg(target_os = "macos")]
+            use crate::macos::webview_processes;
+            #[cfg(windows)]
+            use crate::windows::webview_processes;
+            let mut found = vec![(std::process::id(), crate::processes::Role::App)];
+            for window in server.app.webview_windows().values() {
+                found.extend(webview_processes(window).await.map_err(failed)?);
+            }
+            found
+        };
+        let processes = crate::processes::measure(found).map_err(failed)?;
+        Ok(Json(json!({ "processes": processes })).into_response())
+    }
+    #[cfg(not(desktop))]
+    {
+        let _ = server;
+        Err(Failure::new(
+            StatusCode::NOT_IMPLEMENTED,
+            "understudy/unsupported",
+            "Processes are measured on the desktop only.",
+        ))
+    }
+}
+
+/// What the app logged since the client's position (`logs.rs`).
+async fn logs<R: Runtime>(server: &Server<R>, request: LogsRequest) -> Result<Response, Failure> {
+    let failed = |message: String| {
+        Failure::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "understudy/logs-failed",
+            message,
+        )
+    };
+    let app = server.app.clone();
+    let logs = tauri::async_runtime::spawn_blocking(move || crate::logs::read(&app, &request))
+        .await
+        .map_err(|error| failed(error.to_string()))?
+        .map_err(failed)?;
+    Ok(Json(logs).into_response())
 }
 
 #[derive(Deserialize)]
