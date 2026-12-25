@@ -2,7 +2,7 @@
 //! without activating the app, and captures of the webview itself.
 
 use std::ffi::c_void;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Once};
 use std::time::Duration;
 
 use block::ConcreteBlock;
@@ -18,6 +18,9 @@ const CAPTURE_TIMEOUT: Duration = Duration::from_secs(10);
 const PROCESSES_TIMEOUT: Duration = Duration::from_secs(10);
 /// `WKInactiveSchedulingPolicyNone` (macOS 14+).
 const INACTIVE_SCHEDULING_NONE: isize = 2;
+/// `NSActivityUserInitiatedAllowingIdleSystemSleep | NSActivityLatencyCritical`:
+/// work the user waits for, which does not keep the Mac itself awake.
+const ACTIVITY_OPTIONS: u64 = 0x00EF_FFFF | 0xFF_0000_0000;
 /// `NSBitmapImageFileTypePNG` and `NSBitmapImageFileTypeJPEG`.
 const FILE_TYPE_PNG: usize = 4;
 const FILE_TYPE_JPEG: usize = 3;
@@ -70,6 +73,25 @@ pub fn keep_rendering_in_background<R: Runtime>(window: &WebviewWindow<R>) {
     if let Err(error) = result {
         log::warn!("understudy: could not configure the webview: {error}");
     }
+}
+
+/// macOS naps an app that has been behind others for half a minute: its process
+/// drops to the lowest priority, and as the page's requests and layer commits
+/// go through it, the page stands still for hundreds of milliseconds at a time.
+/// A driven app is at work for whoever drives it, and says so until it exits.
+pub fn stay_awake() {
+    static BEGUN: Once = Once::new();
+    BEGUN.call_once(|| unsafe {
+        let pool: id = msg_send![class!(NSAutoreleasePool), new];
+        let process: id = msg_send![class!(NSProcessInfo), processInfo];
+        let reason: id =
+            msg_send![class!(NSString), stringWithUTF8String: c"driven by Understudy".as_ptr()];
+        let activity: id =
+            msg_send![process, beginActivityWithOptions: ACTIVITY_OPTIONS reason: reason];
+        // The activity ends when its token is released: held until exit.
+        let _: id = msg_send![activity, retain];
+        let _: () = msg_send![pool, drain];
+    });
 }
 
 /// Orders the window in at the back of the screen list. It neither becomes key

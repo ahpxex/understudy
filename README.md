@@ -86,7 +86,8 @@ fn isolated() -> bool {
 }
 ```
 
-`present` keeps the webview rendering behind other windows; for an isolated instance
+`present` keeps the webview rendering behind other windows, and on macOS the app out of
+App Nap, which otherwise slows it after half a minute there; for an isolated instance
 it also applies the requested viewport and shows the window behind the others. Do not
 restore or save window placement in an isolated instance. On iOS and Android the
 plugin registers the same way (keep the optional dependency out of a desktop-only
