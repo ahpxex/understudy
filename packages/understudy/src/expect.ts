@@ -2,9 +2,14 @@
  * Retrying assertions on locators, evaluated in the page until they hold or
  * time out: `await expect(app.getByRole("button", { name: "Import" })).toBeVisible()`,
  * and on blocks of other checks: `await expect(async () => { … }).toPass()`.
+ * On an app they check what it logs and whether it keeps its memory:
+ * `await expect(app).toHoldMemory(async () => { … }, { perRound: 2_000_000 })`.
  * This is separate from bun:test's `expect`, which checks plain values once.
  */
+import { App } from "./app";
 import type { Locator } from "./locator";
+import { lineMatches, type LogMatch, type LogQuery } from "./logs";
+import { type MemoryTrend, type MemoryTrendOptions, megabytes, memoryTrend } from "./performance";
 import type { Assertion } from "./protocol";
 import { toMatcher } from "./selector";
 
@@ -134,12 +139,70 @@ export class BlockAssertions {
   }
 }
 
+export interface HoldMemoryOptions extends MemoryTrendOptions {
+  /** Bytes the app may keep per round once warmed up. */
+  perRound: number;
+  /** Bytes the app may hold at any reading. */
+  peak?: number;
+}
+
+export interface LoggedErrorOptions extends Pick<LogQuery, "since" | "source" | "level"> {
+  /** Lines that are expected. */
+  except?: LogMatch[];
+}
+
+export class AppAssertions {
+  constructor(
+    readonly app: App,
+    readonly timeout?: number,
+  ) {}
+
+  /** Waits until the app has logged a matching line. */
+  async toHaveLogged(match: LogMatch, options: Omit<LogQuery, "match"> & AssertionOptions = {}): Promise<void> {
+    await this.app.logs.waitFor(match, { ...options, timeout: options.timeout ?? this.timeout });
+  }
+
+  /** The app has logged no errors so far, or nothing from another `level` up. */
+  async toHaveLoggedNoErrors({ except = [], ...query }: LoggedErrorOptions = {}): Promise<void> {
+    const entries = await this.app.logs.read({ level: "error", ...query });
+    const found = entries.filter((entry) => !except.some((match) => lineMatches(entry, match)));
+    if (found.length === 0) return;
+    const listed = found.slice(0, 20).map((entry) => `  [${entry.source}] ${entry.text}`);
+    const more = found.length > listed.length ? `\n  … and ${found.length - listed.length} more` : "";
+    throw new Error(`The app logged ${found.length} error(s):\n${listed.join("\n")}${more}`);
+  }
+
+  /**
+   * Repeats a step and checks that the app does not keep more memory with
+   * every round. Resolves to the readings.
+   */
+  async toHoldMemory(step: (round: number) => unknown, options: HoldMemoryOptions): Promise<MemoryTrend> {
+    const trend = await memoryTrend(this.app, step, options);
+    const { perRound, peak } = options;
+    const problems: string[] = [];
+    if (trend.growth > perRound) {
+      problems.push(`it keeps ${megabytes(trend.growth)} more per round; at most ${megabytes(perRound)} is allowed`);
+    }
+    if (peak !== undefined && trend.peak > peak) {
+      problems.push(`it held ${megabytes(trend.peak)}; at most ${megabytes(peak)} is allowed`);
+    }
+    if (problems.length === 0) return trend;
+    const readings = trend.samples.map(
+      ({ total, app, page, gpu }, round) =>
+        `  ${round === 0 ? "before" : `round ${round}`}: ${megabytes(total)} (app ${megabytes(app)}, page ${megabytes(page)}, gpu ${megabytes(gpu)})`,
+    );
+    throw new Error(`The app does not hold its memory: ${problems.join(", and ")}\n${readings.join("\n")}`);
+  }
+}
+
 export function expect(locator: Locator, options?: AssertionOptions): LocatorAssertions;
+export function expect(app: App, options?: AssertionOptions): AppAssertions;
 export function expect(block: () => unknown, options?: AssertionOptions): BlockAssertions;
 export function expect(
-  subject: Locator | (() => unknown),
+  subject: Locator | App | (() => unknown),
   options: AssertionOptions = {},
-): LocatorAssertions | BlockAssertions {
+): LocatorAssertions | AppAssertions | BlockAssertions {
+  if (subject instanceof App) return new AppAssertions(subject, options.timeout);
   if (typeof subject === "function") return new BlockAssertions(subject, options.timeout);
   return new LocatorAssertions(subject, false, options.timeout);
 }

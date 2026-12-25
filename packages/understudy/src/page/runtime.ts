@@ -29,6 +29,7 @@ import {
   textRange,
 } from "./dom";
 import * as input from "./input";
+import { begin, recording } from "./measure";
 import { refs, resolve, SelectorError } from "./query";
 
 declare const __DRIVER_VERSION__: string;
@@ -247,12 +248,19 @@ interface DragPoint {
   y: number;
 }
 
+/** Sends one input, noted when a measurement is on. */
+function send<T>(type: string, target: () => string, input: () => T): T {
+  const measuring = recording();
+  return measuring ? measuring.input(type, target, input) : input();
+}
+
 async function act(op: Extract<Operation, { op: "act" }>): Promise<Outcome> {
   const { action, selector } = op;
   const force = op.force ?? false;
   return until(op.timeout, async (): Promise<Attempt<unknown>> => {
     const element = single(selector);
     if (!element) return { wait: waitingFor(selector) };
+    const deliver = <T>(run: () => T): T => send(action.type, () => describeElement(element), run);
     switch (action.type) {
       case "click":
       case "hover": {
@@ -260,14 +268,16 @@ async function act(op: Extract<Operation, { op: "act" }>): Promise<Outcome> {
         const point = await pointerTarget(element, action, force);
         if ("wait" in point) return point;
         const { target, x, y } = point.value;
-        if (action.type === "click") input.click(target, x, y, action.clickCount ?? 1, modifiers, action.button);
-        else input.hover(target, x, y, modifiers);
+        deliver(() => {
+          if (action.type === "click") input.click(target, x, y, action.clickCount ?? 1, modifiers, action.button);
+          else input.hover(target, x, y, modifiers);
+        });
         return { value: null };
       }
       case "selectText": {
         const drag = await dragTarget(element, action.text, force);
         if ("wait" in drag) return drag;
-        input.dragSelect(drag.value.range, drag.value.from, drag.value.to, modifiersOf());
+        deliver(() => input.dragSelect(drag.value.range, drag.value.from, drag.value.to, modifiersOf()));
         return { value: null };
       }
       case "check": {
@@ -275,7 +285,7 @@ async function act(op: Extract<Operation, { op: "act" }>): Promise<Outcome> {
         if (checked === action.checked) return { value: null };
         const point = await pointerTarget(element, { type: "click" }, force);
         if ("wait" in point) return point;
-        input.click(point.value.target, point.value.x, point.value.y, 1, modifiersOf());
+        deliver(() => input.click(point.value.target, point.value.x, point.value.y, 1, modifiersOf()));
         if (ariaStates(element, roleOf(element)).checked !== action.checked) {
           throw new OperationError("action", `Clicking ${describeElement(element)} did not change its checked state`);
         }
@@ -287,17 +297,19 @@ async function act(op: Extract<Operation, { op: "act" }>): Promise<Outcome> {
         if (!force && !isVisible(element)) return { wait: `${describeElement(element)} is not visible` };
         if (action.type === "fill") {
           if (!isEditable(element)) return { wait: `${describeElement(element)} is not editable` };
-          input.fill(element, action.value);
+          deliver(() => input.fill(element, action.value));
           return { value: null };
         }
-        input.focus(element);
-        if (action.type === "type") input.type(action.text, null, navigator.platform);
-        else input.press(action.key, null, navigator.platform);
+        deliver(() => {
+          input.focus(element);
+          if (action.type === "type") input.type(action.text, null, navigator.platform);
+          else input.press(action.key, null, navigator.platform);
+        });
         return { value: null };
       }
       case "selectOption":
         if (isDisabled(element)) return { wait: `${describeElement(element)} is disabled` };
-        return { value: input.selectOptions(element, action.values) };
+        return { value: deliver(() => input.selectOptions(element, action.values)) };
       case "focus":
         input.focus(element);
         return { value: null };
@@ -306,12 +318,14 @@ async function act(op: Extract<Operation, { op: "act" }>): Promise<Outcome> {
         return { value: null };
       case "scrollIntoView":
         if (!force && !isVisible(element)) return { wait: `${describeElement(element)} is not visible` };
-        element.scrollIntoView({ block: "center", inline: "center", behavior: "instant" as ScrollBehavior });
+        deliver(() =>
+          element.scrollIntoView({ block: "center", inline: "center", behavior: "instant" as ScrollBehavior }),
+        );
         return { value: null };
       case "dispatchEvent": {
         const view = element.ownerDocument.defaultView as Window & typeof globalThis;
         const init = { bubbles: true, cancelable: true, composed: true, ...action.init };
-        return { value: element.dispatchEvent(new view.CustomEvent(action.event, init)) };
+        return { value: deliver(() => element.dispatchEvent(new view.CustomEvent(action.event, init))) };
       }
     }
   });
@@ -483,13 +497,14 @@ async function expectation(op: Extract<Operation, { op: "expect" }>): Promise<Ou
   };
 }
 
+const states: Record<WaitState, (element: Element | null) => boolean> = {
+  attached: (element) => element !== null,
+  detached: (element) => element === null,
+  visible: (element) => element !== null && isVisible(element),
+  hidden: (element) => element === null || !isVisible(element),
+};
+
 function wait(op: Extract<Operation, { op: "wait" }>): Promise<Outcome> {
-  const states: Record<WaitState, (element: Element | null) => boolean> = {
-    attached: (element) => element !== null,
-    detached: (element) => element === null,
-    visible: (element) => element !== null && isVisible(element),
-    hidden: (element) => element === null || !isVisible(element),
-  };
   return until(
     op.timeout,
     (): Attempt<null> =>
@@ -622,7 +637,27 @@ function evaluate(op: Extract<Operation, { op: "evaluate" }>, fn: ElementFunctio
   });
 }
 
-async function run(operation: Operation, fn?: ElementFunction): Promise<Outcome> {
+/** Starts a measurement that ends when `until` or the function sent beside it holds. */
+async function measure(
+  op: Extract<Operation, { op: "measure" }>,
+  fn: ((arg: unknown) => unknown) | undefined,
+): Promise<Outcome> {
+  const { until: wanted, arg } = op;
+  if (wanted) await begin(() => states[wanted.state](single(wanted.selector)));
+  else if (fn) await begin(() => fn(arg));
+  else await begin();
+  return { ok: true, value: null };
+}
+
+async function measured(op: Extract<Operation, { op: "measured" }>): Promise<Outcome> {
+  const measuring = recording();
+  if (!measuring) throw new OperationError("action", "The page was replaced while it was measured");
+  return { ok: true, value: await measuring.end(op.timeout, op.settle) };
+}
+
+type SentFunction = (...args: never[]) => unknown;
+
+async function run(operation: Operation, fn?: SentFunction): Promise<Outcome> {
   try {
     switch (operation.op) {
       case "count":
@@ -635,14 +670,26 @@ async function run(operation: Operation, fn?: ElementFunction): Promise<Outcome>
         return await read(operation);
       case "expect":
         return await expectation(operation);
-      case "keyboard":
-        if (operation.action.type === "press") input.press(operation.action.key, null, navigator.platform);
-        else input.type(operation.action.text, null, navigator.platform);
+      case "keyboard": {
+        const { action } = operation;
+        const focused = () => describeElement(deepActiveElement(document) ?? document.body);
+        send(action.type, focused, () => {
+          if (action.type === "press") input.press(action.key, null, navigator.platform);
+          else input.type(action.text, null, navigator.platform);
+        });
         return { ok: true, value: null };
+      }
       case "snapshot":
         return await snapshot(operation);
       case "evaluate":
-        return await evaluate(operation, fn);
+        return await evaluate(operation, fn as ElementFunction | undefined);
+      case "measure":
+        return await measure(operation, fn as ((arg: unknown) => unknown) | undefined);
+      case "measured":
+        return await measured(operation);
+      case "unmeasure":
+        recording()?.abandon();
+        return { ok: true, value: null };
     }
   } catch (error) {
     return failure(error);

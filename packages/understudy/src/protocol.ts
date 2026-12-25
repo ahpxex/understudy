@@ -60,7 +60,12 @@ export type Operation =
   | { op: "keyboard"; action: { type: "press"; key: string } | { type: "type"; text: string } }
   | { op: "snapshot"; selector?: Selector; timeout: number; maxLines?: number }
   /** Calls the function sent beside the operation with the element and `arg`. */
-  | { op: "evaluate"; selector: Selector; arg: unknown; timeout: number };
+  | { op: "evaluate"; selector: Selector; arg: unknown; timeout: number }
+  /** Starts a measurement; with neither `until` nor a function beside it, the last input's frame ends it. */
+  | { op: "measure"; until?: { selector: Selector; state: WaitState }; arg?: unknown }
+  /** Ends it and answers a `PageMeasurement`. */
+  | { op: "measured"; timeout: number; settle: number }
+  | { op: "unmeasure" };
 
 export type ErrorCode = "timeout" | "strict" | "selector" | "action" | "assertion";
 
@@ -71,4 +76,43 @@ export interface BoundingBox {
   y: number;
   width: number;
   height: number;
+}
+
+/** What the page recorded of one measured action; times are the page's, in milliseconds. */
+export interface PageMeasurement {
+  /** The first input, or the start of the recording when the action sent none. */
+  start: number;
+  duration: number;
+  /** Between two frames of the display. */
+  interval: number;
+  /** When each frame was prepared. */
+  frames: number[];
+  inputs: MeasuredInput[];
+  commands: CommandCall[];
+}
+
+export interface MeasuredInput {
+  /** The action: `click`, `press`, `fill`, … */
+  type: string;
+  /** The element it went to. */
+  target: string;
+  start: number;
+  /** The page's own work before it returned to the browser. */
+  handled: number;
+  /** Until the frame after it was out; null if none came. */
+  painted: number | null;
+}
+
+/** One Tauri command the page called. */
+export interface CommandCall {
+  command: string;
+  start: number;
+  /** Until the page had the answer; null while it still waited. */
+  duration: number | null;
+  /** The part of it the page spent parsing the answer, on its own thread. */
+  decode: number;
+  /** Characters of JSON, or bytes of a binary body. */
+  sent: number;
+  received: number;
+  failed: boolean;
 }

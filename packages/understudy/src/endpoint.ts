@@ -1,4 +1,6 @@
 /** HTTP client of the Understudy endpoint (crates/tauri-plugin-understudy). */
+import type { LogsAnswer } from "./logs";
+import type { AppProcess } from "./performance";
 import type { SessionInfo } from "./session";
 
 export class UnderstudyError extends Error {
@@ -57,9 +59,13 @@ export class Endpoint {
     if (!response.ok) {
       // A failure without a JSON body still reports its status below.
       const payload = (await response.json().catch(() => null)) as { error?: { code: string; message: string } } | null;
+      const code = payload?.error?.code ?? "understudy/http";
+      const message = payload?.error?.message ?? `HTTP ${response.status} from ${path}`;
       throw new UnderstudyError(
-        payload?.error?.code ?? "understudy/http",
-        payload?.error?.message ?? `HTTP ${response.status} from ${path}`,
+        code,
+        code === "understudy/not-found"
+          ? `${message} in tauri-plugin-understudy ${this.session.plugin ?? "(an older release)"}; use the release of this driver`
+          : message,
       );
     }
     return response;
@@ -83,6 +89,18 @@ export class Endpoint {
   async info(): Promise<{ identifier: string; pid: number; isolated: boolean; windows: string[] }> {
     const response = await this.#request("/v1/session");
     return (await response.json()) as { identifier: string; pid: number; isolated: boolean; windows: string[] };
+  }
+
+  /** The app's processes with the memory and CPU time each uses. */
+  async processes(): Promise<AppProcess[]> {
+    const response = await this.#request("/v1/processes");
+    return ((await response.json()) as { processes: AppProcess[] }).processes;
+  }
+
+  /** What the app logged since a position of its console and byte offsets of its log files. */
+  async logs(after: { console: number; files: Record<string, number> }): Promise<LogsAnswer> {
+    const response = await this.#request("/v1/logs", after);
+    return (await response.json()) as LogsAnswer;
   }
 
   async quit(): Promise<void> {

@@ -10,6 +10,8 @@ import { App } from "./app";
 import { loadConfig } from "./config";
 import { Endpoint, UnderstudyError } from "./endpoint";
 import { closeIsolated, type Viewport } from "./launch";
+import type { LogEntry, LogLevel } from "./logs";
+import { commandTotals, megabytes, memoryOf } from "./performance";
 import { runTests } from "./runner";
 import { defaultSessionPath, readSession } from "./session";
 import type { Handshake } from "./supervisor";
@@ -40,6 +42,11 @@ Commands:
   eval <expression>                evaluate in the page; prints JSON
   invoke <command> [json-args]     call a Tauri command as the frontend does
   screenshot <file>                capture the webview (.png or .jpg)
+  logs [text] [--level <level>] [--source file|output|console] [--follow]
+                                   what the app logged, from this level up
+  memory                           bytes per process of the app, the webview's included
+  measure [seconds]                watch the app for a while (default 5): late frames, Tauri
+                                   commands and CPU time, whoever drives it
   viewport [<width>x<height>]      print or set the window's viewport
   stand-ins                        what an isolated instance asked its stand-ins, and queued answers
   answer <kind> <json>             queue the answer to the next <kind> request, e.g.
@@ -50,7 +57,9 @@ Commands:
                                    the config; prints its session file for --session
   close                            quit the app, and remove the profile of one that launch started
   test [filter...] [bun test options]
-                                   prepare once, then run the config's test files in parallel
+                                   prepare once, then run the config's test files in parallel;
+                                   --metrics=<file> keeps the figures they noted,
+                                   --baseline=<file> compares them with an earlier run
 
 Selectors: role=button[name="Import"], text=Library, text="Exact", label=…, placeholder=…,
 title=…, alt=…, testid=…, ref=e12, css=… or bare CSS; chain with " >> ", pick with nth=0,
@@ -74,6 +83,9 @@ const OPTIONS = {
   on: { type: "string" },
   state: { type: "string" },
   viewport: { type: "string" },
+  level: { type: "string" },
+  source: { type: "string" },
+  follow: { type: "boolean" },
   help: { type: "boolean" },
 } as const;
 
@@ -258,6 +270,41 @@ async function main(): Promise<void> {
       const file = need(1, "file");
       await app.screenshot({ path: file });
       print(file);
+      break;
+    }
+    case "logs": {
+      const level = flags.level as LogLevel | undefined;
+      if (level && !["trace", "debug", "info", "warn", "error"].includes(level)) fail(`Unknown level ${level}`);
+      const source = flags.source as LogEntry["source"] | undefined;
+      if (source && !["file", "output", "console"].includes(source)) fail(`Unknown source ${source}`);
+      const query = { level, source, match: positionals[1] };
+      const line = (entry: LogEntry) => console.log(`${entry.source.padEnd(7)} ${entry.text}`);
+      if (flags.follow) {
+        const stop = new AbortController();
+        process.once("SIGINT", () => stop.abort());
+        await app.logs.follow(line, { ...query, signal: stop.signal });
+      } else for (const entry of await app.logs.read(query)) line(entry);
+      break;
+    }
+    case "memory": {
+      const processes = await app.processes();
+      for (const { role, pid, memory, peakMemory } of processes) {
+        const peak = peakMemory === null ? "" : `  peak ${megabytes(peakMemory)}`;
+        print(`${role.padEnd(8)} ${String(pid).padStart(7)} ${megabytes(memory).padStart(11)}${peak}`);
+      }
+      print(`${"total".padEnd(16)} ${megabytes(memoryOf(processes).total).padStart(11)}`);
+      break;
+    }
+    case "measure": {
+      const seconds = Number(positionals[1] ?? 5);
+      if (!(seconds > 0)) fail(`Expected seconds, got ${positionals[1]}`);
+      const { frames, commands, cpu, memory } = await app.measure(() => Bun.sleep(seconds * 1000));
+      print({
+        frames: { ...frames, stalls: frames.stalls.length },
+        cpu,
+        memory: memory.after,
+        commands: commandTotals(commands),
+      });
       break;
     }
     case "stand-ins":

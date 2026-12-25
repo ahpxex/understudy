@@ -19,7 +19,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { App, type ReadyCheck } from "./app";
+import { App, OUTPUT_FILE, type ReadyCheck } from "./app";
 import { Endpoint } from "./endpoint";
 import { readSession, type SessionInfo } from "./session";
 
@@ -73,8 +73,20 @@ export interface LaunchOptions {
   locale?: string;
 }
 
+/** How long the app took to start, in milliseconds from starting its process. */
+export interface StartupTimes {
+  /** The first content was painted; undefined where the webview does not report it. */
+  firstPaint?: number;
+  /** The document had loaded. */
+  loaded: number;
+  /** The app's `ready` check passed. */
+  ready: number;
+}
+
 export interface LaunchedApp extends App {
   readonly profile: Profile;
+  /** Of this start; `restart` measures its own. */
+  readonly startup: StartupTimes;
   /**
    * Quits the app as a user would and starts it again on the same profile,
    * as reopening it does. Resolves to the new instance once it is ready;
@@ -129,7 +141,7 @@ export function createProfile(identifier: string): Profile {
     cacheDir,
     env,
     sessionFile: join(root, "session.json"),
-    logFile: join(root, "app.log"),
+    logFile: join(root, OUTPUT_FILE),
   };
 }
 
@@ -341,6 +353,7 @@ async function start(profile: Profile, options: LaunchOptions, deadline: number)
   // Resolved here: the child starts in the profile, where a relative path would point.
   const locale = localeLaunch(options.locale);
   const base = { ...process.env, ...options.env, ...locale.env };
+  const spawned = performance.timeOrigin + performance.now();
   const child = spawn(resolve(options.binary), [...(options.args ?? []), ...locale.args], {
     cwd: profile.root,
     env: {
@@ -387,6 +400,7 @@ async function start(profile: Profile, options: LaunchOptions, deadline: number)
   const app = new App(endpoint, {
     close,
     ready: options.ready,
+    outputFile: profile.logFile,
   }) as LaunchedApp;
   Object.defineProperty(app, "profile", { value: profile });
   Object.defineProperty(app, "restart", {
@@ -405,5 +419,22 @@ async function start(profile: Profile, options: LaunchOptions, deadline: number)
   } catch (error) {
     return failStartup(`The app did not become ready: ${String(error)}`);
   }
+  const ready = performance.timeOrigin + performance.now() - spawned;
+  // On the page's clock, which counts from an epoch of its own.
+  const page = await app.evaluate(() => {
+    const at = (time: number) => performance.timeOrigin + time;
+    const [navigation] = performance.getEntriesByType("navigation") as PerformanceNavigationTiming[];
+    const paint = performance.getEntriesByName("first-contentful-paint")[0];
+    return {
+      loaded: at(navigation?.loadEventEnd ?? performance.now()),
+      firstPaint: paint ? at(paint.startTime) : undefined,
+    };
+  });
+  const startup: StartupTimes = {
+    firstPaint: page.firstPaint === undefined ? undefined : page.firstPaint - spawned,
+    loaded: page.loaded - spawned,
+    ready,
+  };
+  Object.defineProperty(app, "startup", { value: startup });
   return app;
 }

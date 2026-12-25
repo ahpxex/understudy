@@ -1,8 +1,21 @@
 /** A connection to a running app. */
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { RUNTIME_GLOBAL } from "./globals";
 import { UnderstudyError, Endpoint, type WindowGeometry } from "./endpoint";
 import { Locator, type RoleLocatorOptions, type TextLocatorOptions } from "./locator";
+import { Logs } from "./logs";
 import { pageScript } from "./page-script";
+import {
+  type AppProcess,
+  type CpuUse,
+  cpu,
+  type Measurement,
+  type MeasureOptions,
+  type MemoryUse,
+  measure,
+  memoryOf,
+} from "./performance";
 import type { Operation, Outcome } from "./protocol";
 import { parseSelector, type Selector } from "./selector";
 import { defaultSessionPath, readSession, type SessionInfo } from "./session";
@@ -23,6 +36,8 @@ export interface AppOptions {
    * (desktop): a simulator or an emulator captures its whole screen.
    */
   screenshot?: (format: "png" | "jpeg") => Promise<Uint8Array>;
+  /** The file that holds the app's stdout and stderr, for `logs`. */
+  outputFile?: string;
 }
 
 export interface ConnectOptions {
@@ -32,6 +47,9 @@ export interface ConnectOptions {
   identifier?: string;
   ready?: ReadyCheck;
 }
+
+/** The app's stdout and stderr, in the root of the profile `launch` creates. */
+export const OUTPUT_FILE = "app.log";
 
 /** Operations that change nothing and may run again after a page reload. */
 const RETRYABLE = new Set<Operation["op"]>(["count", "wait", "read", "expect", "snapshot"]);
@@ -44,6 +62,8 @@ export class App {
   readonly keyboard: Keyboard;
   /** Answers to what an isolated instance would ask the operating system, such as file dialogs. */
   readonly standIns: StandIns;
+  /** What the app logs: its files, its output and its pages' console. */
+  readonly logs: Logs;
   readonly #options: AppOptions;
 
   constructor(
@@ -52,13 +72,20 @@ export class App {
   ) {
     this.keyboard = new Keyboard(this);
     this.standIns = new StandIns(endpoint, () => this.defaultTimeout);
+    this.logs = new Logs(this, options.outputFile);
     this.#options = options;
   }
 
   static async connect(options: ConnectOptions): Promise<App> {
     const path = options.session ?? (options.identifier ? defaultSessionPath(options.identifier) : undefined);
     if (!path) throw new Error("App.connect needs a session file or an app identifier");
-    const app = new App(new Endpoint(readSession(path)), { ready: options.ready });
+    const session = readSession(path);
+    // `launch`, here or in another process, keeps the output beside the profile.
+    const output = session.root ? join(session.root, OUTPUT_FILE) : undefined;
+    const app = new App(new Endpoint(session), {
+      ready: options.ready,
+      outputFile: output && existsSync(output) ? output : undefined,
+    });
     await app.endpoint.info();
     return app;
   }
@@ -187,6 +214,30 @@ export class App {
     const deadline = Date.now() + timeout;
     await this.waitForFunction(() => document.readyState === "complete", undefined, { timeout, interval: 25 });
     await this.#options.ready?.(this, Math.max(1, deadline - Date.now()));
+  }
+
+  /**
+   * Runs `action` and answers what it cost: the time until its effect was on
+   * screen, late frames, how fast each input was answered, the Tauri commands
+   * it called, and the CPU time and memory of the app's processes.
+   */
+  measure<A>(action: () => unknown, options?: MeasureOptions<A>): Promise<Measurement> {
+    return measure(this, action, options);
+  }
+
+  /** The app's processes, the webview's included, with the memory and CPU time each uses (desktop). */
+  processes(): Promise<AppProcess[]> {
+    return this.endpoint.processes();
+  }
+
+  /** The memory the app holds now, in bytes, per kind of process. */
+  async memory(): Promise<MemoryUse> {
+    return memoryOf(await this.processes());
+  }
+
+  /** The CPU time the app uses while `during` runs, or in that many milliseconds. */
+  cpu(during: number | (() => unknown)): Promise<CpuUse> {
+    return cpu(this, during);
   }
 
   /** Quits the app; an isolated instance is also awaited and its profile removed. */

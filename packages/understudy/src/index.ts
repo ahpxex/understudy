@@ -16,7 +16,15 @@ export {
   UnderstudyError,
   type WindowGeometry,
 } from "./endpoint";
-export { type AssertionOptions, BlockAssertions, expect, LocatorAssertions } from "./expect";
+export {
+  AppAssertions,
+  type AssertionOptions,
+  BlockAssertions,
+  expect,
+  type HoldMemoryOptions,
+  LocatorAssertions,
+  type LoggedErrorOptions,
+} from "./expect";
 export {
   type CloseOptions,
   closeIsolated,
@@ -27,8 +35,10 @@ export {
   launch,
   liveProfiles,
   type Profile,
+  type StartupTimes,
   type Viewport,
 } from "./launch";
+export { type LogEntry, type LogLevel, type LogMark, type LogMatch, type LogQuery, Logs } from "./logs";
 export {
   type ActionOptions,
   type ClickOptions,
@@ -37,7 +47,34 @@ export {
   type RoleLocatorOptions,
   type TextLocatorOptions,
 } from "./locator";
-export type { BoundingBox, Point } from "./protocol";
+export {
+  collectMetrics,
+  compareMetrics,
+  type Metric,
+  type MetricChange,
+  type MetricOptions,
+  type MetricsReport,
+  type MetricUnit,
+  metric,
+} from "./metrics";
+export {
+  type AppProcess,
+  type CommandTotal,
+  type CpuUse,
+  commandTotals,
+  type FrameStats,
+  type MeasureCondition,
+  type Measurement,
+  type MeasureOptions,
+  type MemoryTrend,
+  type MemoryTrendOptions,
+  type MemoryUse,
+  median,
+  memoryTrend,
+  type ProcessRole,
+  repeat,
+} from "./performance";
+export type { BoundingBox, CommandCall, MeasuredInput, Point } from "./protocol";
 export { describeSelector, parseSelector, type Selector } from "./selector";
 export {
   type DialogFilter,
