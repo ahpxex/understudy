@@ -457,9 +457,13 @@ async fn processes<R: Runtime>(server: &Server<R>) -> Result<Response, Failure> 
             )
         };
         #[cfg(target_os = "linux")]
-        let found = tauri::async_runtime::spawn_blocking(crate::processes::find)
-            .await
-            .map_err(|error| failed(error.to_string()))?;
+        let found = {
+            // WebKitGTK's processes are children of the app: no window has to name them.
+            let _ = server;
+            tauri::async_runtime::spawn_blocking(crate::processes::find)
+                .await
+                .map_err(|error| failed(error.to_string()))?
+        };
         #[cfg(not(target_os = "linux"))]
         let found = {
             #[cfg(target_os = "macos")]
