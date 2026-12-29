@@ -13,7 +13,9 @@ retrying assertions, and a CLI that agents and developers use against a running 
   still reports focus (`document.hasFocus()`), as browser automation emulates it, so
   behavior that waits for the user's attention runs as in front of the user, and a
   field that saves when it loses focus does (on Windows through WebView2's focus
-  emulation, since Chromium sends no focus events to an unfocused page).
+  emulation, since Chromium sends no focus events to an unfocused page). On macOS
+  the user's own pointer passes through their windows, so moving or clicking the
+  mouse where one shows does not reach a test.
 - **Code first.** Tests are ordinary `bun test` files that run in parallel, each
   with its own throwaway profile.
 

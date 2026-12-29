@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, Once};
 use std::time::Duration;
 
 use block::ConcreteBlock;
-use cocoa::base::{id, nil, NO};
+use cocoa::base::{id, nil, NO, YES};
 use objc::{class, msg_send, sel, sel_impl, Message};
 use tauri::{Runtime, WebviewWindow};
 use tokio::sync::oneshot;
@@ -96,10 +96,16 @@ pub fn stay_awake() {
 
 /// Orders the window in at the back of the screen list. It neither becomes key
 /// nor activates the app, so the user's foreground app keeps its focus.
+///
+/// The user's pointer passes through it: resting over a part of the window that
+/// shows, it would light up what lies under it, and a click there would give the
+/// window the focus, both in the middle of a test. Input from a test is made in
+/// the page and does not come this way.
 pub fn show_behind_other_windows<R: Runtime>(window: &WebviewWindow<R>) -> tauri::Result<()> {
     let ns_window = window.ns_window()? as usize;
     window.run_on_main_thread(move || unsafe {
         let ns_window = ns_window as id;
+        let _: () = msg_send![ns_window, setIgnoresMouseEvents: YES];
         let _: () = msg_send![ns_window, orderBack: nil];
     })
 }
