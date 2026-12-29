@@ -3096,7 +3096,7 @@ dependencies = [
 
 [[package]]
 name = "tauri-plugin-understudy"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "axum",
  "block",
