@@ -88,7 +88,9 @@ export {
   type StandInRequestOf,
   StandIns,
 } from "./stand-ins";
-export { defaultSessionPath, parseSession, readSession, type SessionInfo } from "./session";
+export { type Scene, type SceneApp } from "./scenes";
+export { test } from "./test";
+export { type DeviceScreen, defaultSessionPath, parseSession, readSession, type SessionInfo } from "./session";
 export { AndroidEmulator, type AndroidEmulatorOptions, type AndroidSdk } from "./devices/android";
 export { CommandError } from "./devices/command";
 export { IosSimulator, type IosSimulatorOptions } from "./devices/ios";

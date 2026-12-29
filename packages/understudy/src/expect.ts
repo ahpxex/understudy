@@ -11,6 +11,7 @@ import type { Locator } from "./locator";
 import { lineMatches, type LogMatch, type LogQuery } from "./logs";
 import { type MemoryTrend, type MemoryTrendOptions, megabytes, memoryTrend } from "./performance";
 import type { Assertion } from "./protocol";
+import { onFailure, withoutScenes } from "./scenes";
 import { toMatcher } from "./selector";
 
 export interface AssertionOptions {
@@ -123,15 +124,17 @@ export class BlockAssertions {
   async toPass(options: AssertionOptions & { intervals?: number[] } = {}): Promise<void> {
     const timeout = options.timeout ?? this.timeout ?? DEFAULT_PASS_TIMEOUT;
     const intervals = options.intervals ?? PASS_INTERVALS;
-    const deadline = Date.now() + timeout;
+    let deadline = Date.now() + timeout;
     for (let attempt = 0; ; attempt++) {
       try {
-        await this.block();
+        await withoutScenes(this.block);
         return;
       } catch (error) {
         const pause = intervals[Math.min(attempt, intervals.length - 1)];
         if (Date.now() + pause > deadline) {
-          throw new Error(`toPass: still failing after ${timeout} ms`, { cause: error });
+          const failure = new Error(`toPass: still failing after ${timeout} ms`, { cause: error });
+          if ((await onFailure(failure)) === "fail") throw failure;
+          deadline = Date.now() + timeout;
         }
         await Bun.sleep(pause);
       }

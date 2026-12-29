@@ -9,7 +9,8 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { App, type ReadyCheck } from "../app";
 import { Endpoint } from "../endpoint";
-import { parseSession, type SessionInfo } from "../session";
+import { enters, leaves } from "../scenes";
+import { type DeviceScreen, parseSession, type SessionInfo } from "../session";
 import type { AndroidEmulator } from "./android";
 import type { IosSimulator } from "./ios";
 
@@ -65,9 +66,10 @@ async function connect(
     stop: () => Promise<void>;
     restart: () => Promise<DeviceApp>;
     screenshot: (format: "png" | "jpeg") => Promise<Uint8Array>;
+    screen: DeviceScreen;
   },
 ): Promise<DeviceApp> {
-  const endpoint = new Endpoint(session);
+  const endpoint = new Endpoint({ ...session, device: device.screen });
   let current = true;
   const end = async (reason: string) => {
     if (!current) return false;
@@ -80,11 +82,13 @@ async function connect(
     ready: options.ready,
     screenshot: device.screenshot,
     close: async () => {
+      await leaves(app);
       await end(`The app on ${device.describe} was closed`);
     },
   }) as DeviceApp;
   Object.defineProperty(app, "restart", {
     value: async (): Promise<DeviceApp> => {
+      await leaves(app, { unseen: true });
       if (!(await end(`The app on ${device.describe} was restarted: drive the instance that restart() returned`))) {
         throw new Error("This instance was already closed or restarted");
       }
@@ -92,6 +96,7 @@ async function connect(
     },
   });
   await endpoint.info();
+  enters(app);
   await app.waitUntilReady(Math.max(1, deadline - Date.now()));
   return app;
 }
@@ -115,6 +120,7 @@ export async function launchOnSimulator(options: SimulatorLaunchOptions): Promis
     stop: () => simulator.terminate(bundleId),
     restart: () => launchOnSimulator(options),
     screenshot: (format) => simulator.screenshot(format),
+    screen: { kind: "ios", udid: simulator.udid },
   });
 }
 
@@ -141,5 +147,6 @@ export async function launchOnEmulator(options: EmulatorLaunchOptions): Promise<
     },
     restart: () => launchOnEmulator(options),
     screenshot: (format) => emulator.screenshot(format),
+    screen: { kind: "android", sdk: emulator.sdk.root, serial: emulator.serial },
   });
 }

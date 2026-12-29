@@ -20,7 +20,12 @@ export interface SessionInfo {
   isolated: boolean;
   /** The profile root of an isolated instance. */
   root?: string;
+  /** The device the app runs on, in sessions this driver wrote for an app it holds (hold.ts). */
+  device?: DeviceScreen;
 }
+
+/** Where to capture the screen of an app that is not on this computer. */
+export type DeviceScreen = { kind: "ios"; udid: string } | { kind: "android"; sdk: string; serial: string };
 
 /**
  * Where an app started without an explicit session path publishes it: its
@@ -87,8 +92,8 @@ function driverName(): string {
   return `${name} ${version}`;
 }
 
-/** Whether the process that published the session still runs. */
-export function isAlive(session: SessionInfo): boolean {
+/** Whether the process that published the session, or left another note of its pid, still runs. */
+export function isAlive(session: { pid: number }): boolean {
   try {
     process.kill(session.pid, 0);
     return true;

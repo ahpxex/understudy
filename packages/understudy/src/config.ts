@@ -36,7 +36,18 @@ export interface UnderstudyConfig {
     parallel?: number;
     /** Per-test timeout in milliseconds; 120 000 by default. */
     timeout?: number;
+    /**
+     * Where a run leaves the scenes of its failures (a picture, the page and
+     * the log of each app), relative to the config file; `.understudy/scenes`
+     * by default. Every run empties it. Keep it out of version control.
+     */
+    scenes?: string;
   };
+}
+
+/** Where runs of this config leave their scenes; nothing without tests. */
+export function scenesOf({ config, path }: LoadedConfig): string | undefined {
+  return config.test && resolve(dirname(path), config.test.scenes ?? ".understudy/scenes");
 }
 
 export function defineConfig(config: UnderstudyConfig): UnderstudyConfig {

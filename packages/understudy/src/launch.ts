@@ -21,6 +21,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { App, OUTPUT_FILE, type ReadyCheck } from "./app";
 import { Endpoint } from "./endpoint";
+import { enters, leaves } from "./scenes";
 import { readSession, type SessionInfo } from "./session";
 
 export interface Viewport {
@@ -378,9 +379,11 @@ async function start(profile: Profile, options: LaunchOptions, deadline: number)
   // Ends with `close` or `restart`; the profile's session file then belongs to no one or to the next instance.
   let current = true;
   let endpoint: Endpoint | undefined;
+  let app: LaunchedApp | undefined;
   const close = async () => {
     if (!current) return;
     current = false;
+    if (app) await leaves(app);
     endpoint?.retire(`The app (pid ${pid}) was closed`);
     await closeIsolated(profile.root, { pid, session, keepProfile: options.keepProfile });
   };
@@ -397,7 +400,7 @@ async function start(profile: Profile, options: LaunchOptions, deadline: number)
   }
   session = readSession(profile.sessionFile);
   endpoint = new Endpoint(session);
-  const app = new App(endpoint, {
+  app = new App(endpoint, {
     close,
     ready: options.ready,
     outputFile: profile.logFile,
@@ -407,6 +410,7 @@ async function start(profile: Profile, options: LaunchOptions, deadline: number)
     value: async (): Promise<LaunchedApp> => {
       if (!current) throw new Error("This instance was already closed or restarted");
       current = false;
+      await leaves(app as LaunchedApp, { unseen: true });
       endpoint?.retire(
         `The app (pid ${pid}) was restarted: drive the instance that restart() returned (app = await app.restart())`,
       );
@@ -414,6 +418,7 @@ async function start(profile: Profile, options: LaunchOptions, deadline: number)
       return start(profile, options, Date.now() + timeout);
     },
   });
+  enters(app);
   try {
     await app.waitUntilReady(Math.max(1_000, deadline - Date.now()));
   } catch (error) {

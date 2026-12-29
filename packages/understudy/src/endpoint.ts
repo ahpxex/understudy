@@ -12,6 +12,16 @@ export class UnderstudyError extends Error {
     super(message);
     this.name = "UnderstudyError";
   }
+
+  /** Adds where outside this package the failed step was asked for, from an error made at that moment. */
+  calledFrom({ stack = "" }: Error): void {
+    const outside = stack
+      .split("\n")
+      .filter((line) => /^\s*at /.test(line) && /[/\\][^/\\]+:\d+:\d+\)?$/.test(line))
+      .filter((line) => !line.includes(import.meta.dir) && !line.includes("node:"))
+      .slice(0, 3);
+    if (outside.length > 0) this.message += `\n${outside.map((line) => `  ${line.trim()}`).join("\n")}`;
+  }
 }
 
 export interface WindowGeometry {

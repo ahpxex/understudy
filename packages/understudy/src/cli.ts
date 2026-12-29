@@ -4,16 +4,18 @@
  * launch isolated instances, and run the end-to-end tests. App specifics come
  * from the nearest `understudy.config.ts` (or --config).
  */
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { App } from "./app";
-import { loadConfig } from "./config";
+import { loadConfig, scenesOf } from "./config";
 import { Endpoint, UnderstudyError } from "./endpoint";
+import { expect } from "./expect";
+import { describeHeld, type Held, heldIn, release } from "./hold";
 import { closeIsolated, type Viewport } from "./launch";
 import type { LogEntry, LogLevel } from "./logs";
 import { commandTotals, megabytes, memoryOf } from "./performance";
 import { runTests } from "./runner";
-import { defaultSessionPath, readSession } from "./session";
+import { defaultSessionPath, isAlive, readSession } from "./session";
 import type { Handshake } from "./supervisor";
 
 const SUPERVISOR = join(import.meta.dir, "supervisor.ts");
@@ -59,7 +61,14 @@ Commands:
   test [filter...] [bun test options]
                                    prepare once, then run the config's test files in parallel;
                                    --metrics=<file> keeps the figures they noted,
-                                   --baseline=<file> compares them with an earlier run
+                                   --baseline=<file> compares them with an earlier run;
+                                   --hold[=<minutes>] stops at a failure with the app as it is
+                                   (30 minutes at most), for --held, until release
+  held                             the failures held now
+  release [--retry]                let the held test go on: it fails, or with --retry runs the
+                                   failed step again and goes on if it passes
+  run <file.ts>                    run the function the file default-exports with the app:
+                                   export default async (app, { expect }) => { … }
 
 Selectors: role=button[name="Import"], text=Library, text="Exact", label=…, placeholder=…,
 title=…, alt=…, testid=…, ref=e12, css=… or bare CSS; chain with " >> ", pick with nth=0,
@@ -69,6 +78,7 @@ Options:
   --config <file>       project config (default: the nearest understudy.config.ts)
   --session <file>      session file of the app to drive
   --identifier <id>     app identity whose default session to use
+  --held                the app of the failure that test --hold holds
   --timeout <ms>        auto-wait limit for actions and waits (default 10000)
   --help`;
 
@@ -86,6 +96,8 @@ const OPTIONS = {
   level: { type: "string" },
   source: { type: "string" },
   follow: { type: "boolean" },
+  held: { type: "boolean" },
+  retry: { type: "boolean" },
   help: { type: "boolean" },
 } as const;
 
@@ -125,7 +137,45 @@ function parseSize(value: string): { width: number; height: number } {
   return { width: Number(match[1]), height: Number(match[2]) };
 }
 
+/** Every failure the config's tests hold now. */
+async function allHeld(): Promise<Held[]> {
+  const scenes = scenesOf(await loadConfig(flags.config));
+  return scenes ? heldIn(scenes) : [];
+}
+
+/** The held failure commands are about: the only one, or the one --session names. */
+async function theHeld(): Promise<Held> {
+  const all = await allHeld();
+  const held = flags.session ? all.filter(({ session }) => session === resolve(flags.session as string)) : all;
+  if (held.length === 1) return held[0] as Held;
+  if (held.length === 0) fail("No failure is held now; `understudy test <file> --hold` holds them.");
+  fail(`Several failures are held; name one with --session:\n${held.map(({ session }) => `  ${session}`).join("\n")}`);
+}
+
+/**
+ * Lets the held test go on and says what became of it, as far as that shows
+ * within a moment: a step tried again may be held again at once.
+ */
+async function goOn(held: Held): Promise<void> {
+  release(held, flags.retry ? "retry" : "fail");
+  const until = Date.now() + (flags.timeout ? Number(flags.timeout) : 15_000);
+  while (Date.now() < until) {
+    await Bun.sleep(200);
+    const next = (await allHeld()).find((other) => other.dir !== held.dir || other.until !== held.until);
+    if (next) {
+      print(describeHeld(next));
+      return;
+    }
+    if (!isAlive(held)) {
+      print("The tests are over.");
+      return;
+    }
+  }
+  print("The test goes on.");
+}
+
 async function sessionPath(): Promise<string> {
+  if (flags.held) return (await theHeld()).session;
   if (flags.session) return flags.session;
   if (flags.identifier) return defaultSessionPath(flags.identifier);
   const { config, path } = await loadConfig(flags.config);
@@ -206,6 +256,15 @@ async function main(): Promise<void> {
     if (!(await closeIsolated(session.root, { session }))) {
       console.error(`Left ${session.root} in place: \`understudy launch\` did not create it.`);
     }
+    return;
+  }
+  if (command === "held") {
+    const held = await allHeld();
+    print(held.length > 0 ? held.map(describeHeld).join("\n\n") : "No failure is held now.");
+    return;
+  }
+  if (command === "release") {
+    await goOn(await theHeld());
     return;
   }
   const app = await connect();
@@ -305,6 +364,14 @@ async function main(): Promise<void> {
         memory: memory.after,
         commands: commandTotals(commands),
       });
+      break;
+    }
+    case "run": {
+      const file = resolve(need(1, "file"));
+      const { default: step } = (await import(file)) as { default?: unknown };
+      if (typeof step !== "function") fail(`${file} must default-export a function of the app`);
+      const result: unknown = await step(app, { expect });
+      if (result !== undefined) print(result);
       break;
     }
     case "stand-ins":

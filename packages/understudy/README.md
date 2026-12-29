@@ -2,8 +2,8 @@
 
 Drive a Tauri app from code: end-to-end tests with Playwright-style locators and
 retrying assertions, isolated launches that never take focus, iOS simulator and
-Android emulator support, and a CLI that agents and developers use against a
-running app.
+Android emulator support, a picture of the app for every failed test, and a CLI that
+agents and developers use against a running app.
 
 This is the driver. The app needs the plugin,
 [`tauri-plugin-understudy`](https://crates.io/crates/tauri-plugin-understudy),
@@ -14,8 +14,8 @@ bun add -d @ahpx/understudy @types/bun
 ```
 
 ```ts
-import { afterAll, beforeAll, test } from "bun:test";
-import { expect, launch, type LaunchedApp } from "@ahpx/understudy";
+import { afterAll, beforeAll } from "bun:test";
+import { expect, launch, type LaunchedApp, test } from "@ahpx/understudy";
 
 let app: LaunchedApp;
 beforeAll(async () => {

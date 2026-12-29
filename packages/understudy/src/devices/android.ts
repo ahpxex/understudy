@@ -49,6 +49,12 @@ function shellQuote(argument: string): string {
   return /^[\w@%+=:,./-]+$/.test(argument) ? argument : `'${argument.replaceAll("'", "'\\''")}'`;
 }
 
+/** Captures the screen of a running emulator; `sdk` is the SDK's root. */
+export async function captureEmulator(sdk: string, serial: string, format: "png" | "jpeg"): Promise<Uint8Array> {
+  if (format !== "png") throw new Error("The emulator captures PNG screenshots only");
+  return runBytes([join(sdk, "platform-tools", "adb"), "-s", serial, "exec-out", "screencap", "-p"]);
+}
+
 export class AndroidEmulator {
   private constructor(
     readonly sdk: AndroidSdk,
@@ -231,8 +237,7 @@ export class AndroidEmulator {
   }
 
   /** Captures the device's screen. */
-  async screenshot(format: "png" | "jpeg" = "png"): Promise<Uint8Array> {
-    if (format !== "png") throw new Error("The emulator captures PNG screenshots only");
-    return runBytes([join(this.sdk.root, "platform-tools", "adb"), "-s", this.serial, "exec-out", "screencap", "-p"]);
+  screenshot(format: "png" | "jpeg" = "png"): Promise<Uint8Array> {
+    return captureEmulator(this.sdk.root, this.serial, format);
   }
 }

@@ -17,8 +17,9 @@ import {
   memoryOf,
 } from "./performance";
 import type { Operation, Outcome } from "./protocol";
+import { onFailure } from "./scenes";
 import { parseSelector, type Selector } from "./selector";
-import { defaultSessionPath, readSession, type SessionInfo } from "./session";
+import { defaultSessionPath, type DeviceScreen, readSession, type SessionInfo } from "./session";
 import { StandIns } from "./stand-ins";
 
 /**
@@ -80,11 +81,13 @@ export class App {
     const path = options.session ?? (options.identifier ? defaultSessionPath(options.identifier) : undefined);
     if (!path) throw new Error("App.connect needs a session file or an app identifier");
     const session = readSession(path);
+    const { device } = session;
     // `launch`, here or in another process, keeps the output beside the profile.
     const output = session.root ? join(session.root, OUTPUT_FILE) : undefined;
     const app = new App(new Endpoint(session), {
       ready: options.ready,
       outputFile: output && existsSync(output) ? output : undefined,
+      screenshot: device && ((format) => screenOf(device, format)),
     });
     await app.endpoint.info();
     return app;
@@ -159,7 +162,7 @@ export class App {
     options: { timeout?: number; interval?: number } = {},
   ): Promise<Awaited<R>> {
     const timeout = options.timeout ?? this.defaultTimeout;
-    const deadline = Date.now() + timeout;
+    let deadline = Date.now() + timeout;
     for (;;) {
       try {
         const value = await this.evaluate(fn, arg, { timeout: Math.max(1, deadline - Date.now()) });
@@ -167,7 +170,11 @@ export class App {
       } catch (error) {
         if (!isPageTransition(error)) throw error;
       }
-      if (Date.now() >= deadline) throw new UnderstudyError("timeout", `waitForFunction timed out after ${timeout} ms`);
+      if (Date.now() >= deadline) {
+        const error = new UnderstudyError("timeout", `waitForFunction timed out after ${timeout} ms`);
+        if ((await onFailure(error, this)) === "fail") throw error;
+        deadline = Date.now() + timeout;
+      }
       await Bun.sleep(options.interval ?? 16);
     }
   }
@@ -251,6 +258,20 @@ export class App {
    * needed. `fn` travels as source beside it, for operations that call one.
    */
   async run<T>(operation: Operation, fn?: (...args: never[]) => unknown): Promise<T> {
+    // The stack of what fails later starts here, in an await: it no longer knows who called.
+    const called = new Error();
+    for (;;) {
+      try {
+        return await this.#attempt<T>(operation, fn);
+      } catch (error) {
+        if (error instanceof UnderstudyError) error.calledFrom(called);
+        // Only a run that holds its failures asks for another try.
+        if ((await onFailure(error, this)) === "fail") throw error;
+      }
+    }
+  }
+
+  async #attempt<T>(operation: Operation, fn?: (...args: never[]) => unknown): Promise<T> {
     const script = await pageScript();
     const payload = fn ? `${JSON.stringify(operation)}, (${fn.toString()})` : JSON.stringify(operation);
     const runtime = `window.${RUNTIME_GLOBAL}`;
@@ -274,6 +295,12 @@ export class App {
       }
     }
   }
+}
+
+/** Captures a device's screen, as the app of a session it runs on can not. */
+async function screenOf(device: DeviceScreen, format: "png" | "jpeg"): Promise<Uint8Array> {
+  if (device.kind === "ios") return (await import("./devices/ios")).captureSimulator(device.udid, format);
+  return (await import("./devices/android")).captureEmulator(device.sdk, device.serial, format);
 }
 
 /** The page was replaced or is still loading; a read may simply run again. */

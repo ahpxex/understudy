@@ -115,8 +115,8 @@ export default defineConfig({
 ## Write tests
 
 ```ts
-import { afterAll, beforeAll, test } from "bun:test";
-import { expect, launch, type LaunchedApp } from "@ahpx/understudy";
+import { afterAll, beforeAll } from "bun:test";
+import { expect, launch, type LaunchedApp, test } from "@ahpx/understudy";
 
 let app: LaunchedApp;
 beforeAll(async () => {
@@ -177,6 +177,38 @@ options pass through: `understudy test notes --parallel=1`.
 Selector strings: `role=button[name="Save"]`, `text=Save`, `text="Exact"`,
 `label=…`, `placeholder=…`, `title=…`, `alt=…`, `testid=…`, `ref=e12`, `css=…` or bare
 CSS; chain with ` >> `, pick with `nth=0`, enter an iframe with `frame`.
+
+## See why a test failed
+
+`understudy test` keeps a scene of every failure: a picture of each app the test had
+open, its page as an ARIA tree and the end of its log. A failed run ends with the path
+of a page that lists them; `test.scenes` in the config names their directory
+(`.understudy/scenes`; keep it out of version control). Every run empties it, and a run
+that passes leaves nothing.
+
+- The scene is taken when an action or an assertion gives up, before the test's own
+  cleanup. Attempts inside `toPass` count only once the block has failed for good.
+- Import `test` from `@ahpx/understudy`: it is `bun:test`'s, with `test.each`, `test.if`
+  and the rest, and knows which test runs and how it ends. Scenes then carry the test's
+  name, a wrong value (`bun:test`'s `expect`) or a test about to run out of time gets one
+  too, and failures a passing test caught leave none.
+- `test.concurrent` tests share the process's apps, so a scene shows all of them.
+
+```sh
+understudy test notes --hold              # stop at a failure, for 30 minutes at most
+understudy --held snapshot                # look at the app as the failure left it
+understudy --held click 'text=Save'       # try the rest by hand
+understudy --held run step.ts             # or in code, with the test's own helpers
+understudy release --retry                # run the failed step again and go on
+understudy release                        # let the test fail
+```
+
+While a failure is held, the test process waits inside the failed step, so the servers
+and the state the test made are there too. `run` calls the function a file
+default-exports, `export default async (app, { expect }) => { … }`, and works on any
+app the CLI drives. `--hold=5` holds for five minutes; it runs one file at a time unless
+`--parallel` says otherwise. A timeout given to a hook (`beforeAll(fn, 60_000)`) still
+ends that hook.
 
 ## Measure performance
 
@@ -340,6 +372,7 @@ understudy screenshot /tmp/shot.png
 understudy logs --level warn --follow     # the log as it is written
 understudy memory                         # bytes per process
 understudy measure 10                     # frames, commands and CPU of the next 10 s
+understudy run step.ts                    # a function of the app, in TypeScript
 
 understudy launch -- <app arguments>      # an isolated instance; prints its session file
 understudy snapshot --session <file>

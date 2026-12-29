@@ -47,6 +47,18 @@ export interface IosSimulatorOptions {
   deviceType: string;
 }
 
+/** Captures the screen of a booted simulator. */
+export async function captureSimulator(udid: string, format: "png" | "jpeg"): Promise<Uint8Array> {
+  const dir = mkdtempSync(join(tmpdir(), "understudy-ios-"));
+  const file = join(dir, `screen.${format === "jpeg" ? "jpg" : "png"}`);
+  try {
+    await simctl("io", udid, "screenshot", `--type=${format}`, file);
+    return await Bun.file(file).bytes();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 export class IosSimulator {
   private constructor(
     readonly udid: string,
@@ -143,14 +155,7 @@ export class IosSimulator {
   }
 
   /** Captures the simulator's screen. */
-  async screenshot(format: "png" | "jpeg" = "png"): Promise<Uint8Array> {
-    const dir = mkdtempSync(join(tmpdir(), "understudy-ios-"));
-    const file = join(dir, `screen.${format === "jpeg" ? "jpg" : "png"}`);
-    try {
-      await simctl("io", this.udid, "screenshot", `--type=${format}`, file);
-      return await Bun.file(file).bytes();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+  screenshot(format: "png" | "jpeg" = "png"): Promise<Uint8Array> {
+    return captureSimulator(this.udid, format);
   }
 }
