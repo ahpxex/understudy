@@ -9,6 +9,8 @@ function fakePlugin(options: { routes?: boolean } = {}) {
   const queued: Record<string, unknown[]> = {};
   const bodies: { path: string; body: unknown }[] = [];
   const server = Bun.serve({
+    // Without it the port may be one another program holds on 127.0.0.1, which would then get the requests.
+    hostname: "127.0.0.1",
     port: 0,
     async fetch(request) {
       const path = new URL(request.url).pathname;

@@ -18,6 +18,8 @@ function loggingApp() {
   const files: Record<string, string> = {};
   const console: LogsAnswer["console"] = [];
   const server = Bun.serve({
+    // Without it the port may be one another program holds on 127.0.0.1, which would then get the requests.
+    hostname: "127.0.0.1",
     port: 0,
     async fetch(request) {
       const after = (await request.json()) as { console: number; files: Record<string, number> };
